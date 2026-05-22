@@ -8,6 +8,20 @@ Small Go microservices system for a Movies CRUD technical test. The public API i
 Client -> API Gateway REST -> Movies Service gRPC -> MongoDB
 ```
 
+## Reviewer Quick Start
+
+```bash
+docker compose up --build
+```
+
+In another terminal:
+
+```bash
+curl http://localhost:8080/ready
+curl http://localhost:8080/movies/
+./scripts/smoke.sh
+```
+
 ## Technologies
 
 - Go 1.23
@@ -42,6 +56,8 @@ The default stack starts these containers:
 - `mongodb`
 
 MongoDB data is persisted in the `mongodb_data` Docker volume.
+
+Environment variables are documented in [.env.example](.env.example). The Compose files provide local defaults, so copying the file is optional.
 
 To run the optional event-driven async write mode with RabbitMQ:
 
@@ -200,12 +216,41 @@ If Go is not installed locally, use Docker:
 docker run --rm -v "$PWD":/workspace -w /workspace golang:1.23-bookworm go test ./...
 ```
 
+Run the smoke script against a running stack:
+
+```bash
+./scripts/smoke.sh
+```
+
+Run tagged integration tests against a running stack:
+
+```bash
+go test -tags=integration ./tests/integration
+```
+
+Docker-only integration test command:
+
+```bash
+docker run --rm --network host -v "$PWD":/workspace -w /workspace golang:1.23-bookworm go test -tags=integration ./tests/integration
+```
+
 Coverage includes:
 
 - Movies Service unit tests without mocks using in-memory repositories.
 - Movies Service unit tests with `testify/mock`.
 - API Gateway handler tests with a mocked `MoviesClient` port.
 - Retry and circuit breaker unit tests.
+- HTTP integration smoke coverage for the running Compose stack.
+
+## Kubernetes
+
+Optional Kubernetes manifests are under [k8s](k8s). Validate them locally with:
+
+```bash
+./scripts/validate-k8s.sh
+```
+
+The validation script uses local `kubeconform` when available and otherwise falls back to a Dockerized `kubeconform` image. If Docker is unavailable, it can fall back to `kubectl --dry-run=client`.
 
 ## Project Structure
 
@@ -235,8 +280,11 @@ movies-service/
   internal/ports
   internal/resilience
 
+k8s/
 proto/
 gen/go/movies/
+scripts/
+tests/integration/
 ```
 
 ## Notes and Trade-offs
