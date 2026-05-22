@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sipub-tech-movies-config
+  namespace: sipub-tech-movies
+data:
+  APP_ENV: local
+  HTTP_PORT: "8080"
+  GRPC_PORT: "50051"
+  MONGO_URI: mongodb://mongodb:27017
+  MONGO_DATABASE: sipub_movies
+  MOVIES_SEED_PATH: /app/movies.json
+  JOB_WORKER_ENABLED: "true"
+  JOB_WORKER_POLL_INTERVAL_MS: "500"
+  MOVIES_GRPC_ADDR: movies-service:50051
+  GRPC_TIMEOUT_GET_MOVIE_MS: "1000"
+  GRPC_TIMEOUT_LIST_MOVIES_MS: "2000"
+  GRPC_TIMEOUT_WRITE_MS: "3000"
+  WRITE_MODE: async
+  STORAGE_PROVIDER: mongodb
+  LOG_LEVEL: info
