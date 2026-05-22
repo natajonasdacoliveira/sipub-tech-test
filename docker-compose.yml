@@ -12,6 +12,18 @@ services:
       timeout: 3s
       retries: 20
 
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: sipub-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   movies-service:
     build:
       context: .
@@ -23,11 +35,17 @@ services:
       MONGO_URI: mongodb://mongodb:27017
       MONGO_DATABASE: sipub_movies
       MOVIES_SEED_PATH: /app/movies.json
-      JOB_WORKER_ENABLED: "true"
+      JOB_WORKER_ENABLED: "false"
       JOB_WORKER_POLL_INTERVAL_MS: "500"
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      MOVIE_COMMAND_QUEUE: movie.commands
+      OUTBOX_PUBLISHER_ENABLED: "true"
+      OUTBOX_PUBLISHER_POLL_INTERVAL_MS: "500"
       LOG_LEVEL: info
     depends_on:
       mongodb:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "/app/movies-service", "-healthcheck"]
@@ -49,6 +67,7 @@ services:
       GRPC_TIMEOUT_GET_MOVIE_MS: "1000"
       GRPC_TIMEOUT_LIST_MOVIES_MS: "2000"
       GRPC_TIMEOUT_WRITE_MS: "3000"
+      WRITE_MODE: async
       LOG_LEVEL: info
     depends_on:
       movies-service:

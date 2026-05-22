@@ -9,6 +9,8 @@ service MoviesService {
   rpc GetMovie(GetMovieRequest) returns (MovieResponse);
   rpc CreateMovie(CreateMovieRequest) returns (MovieResponse);
   rpc DeleteMovie(DeleteMovieRequest) returns (DeleteMovieResponse);
+  rpc SubmitCreateMovie(CreateMovieRequest) returns (JobResponse);
+  rpc SubmitDeleteMovie(DeleteMovieRequest) returns (JobResponse);
   rpc GetJob(GetJobRequest) returns (JobResponse);
   rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
 }

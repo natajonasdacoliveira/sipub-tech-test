@@ -14,6 +14,7 @@ Client -> API Gateway REST -> Movies Service gRPC -> MongoDB
 - Gin
 - gRPC and Protocol Buffers
 - MongoDB official Go driver
+- RabbitMQ for optional async writes
 - Docker Compose
 - Swagger UI through `swaggo/gin-swagger`
 - Testify for mocks/assertions
@@ -61,7 +62,7 @@ curl -X GET http://localhost:8080/movies/8
 
 ### `POST /movies/`
 
-Creates a movie. Clients should send `Idempotency-Key` when they may retry externally. If missing, the Gateway generates one for the internal gRPC request.
+Submits a movie creation job in the default async mode. Clients should send `Idempotency-Key` when they may retry externally. If missing, the Gateway generates one for the internal gRPC request.
 
 ```bash
 curl -X POST http://localhost:8080/movies/ \
@@ -70,13 +71,30 @@ curl -X POST http://localhost:8080/movies/ \
   -d '{"id":999999,"title":"Example Movie","year":"2026"}'
 ```
 
+Default async response:
+
+```json
+{
+  "job_id": "uuid",
+  "status": "PENDING"
+}
+```
+
 ### `DELETE /movies/{id}`
 
-Deletes a movie. Repeating the same DELETE with the same idempotency key replays the stored result.
+Submits a movie deletion job in the default async mode. Repeating the same DELETE with the same idempotency key replays the stored job result.
 
 ```bash
 curl -X DELETE http://localhost:8080/movies/999999 \
   -H "Idempotency-Key: delete-movie-999999"
+```
+
+### `GET /jobs/{id}`
+
+Returns durable job status for async writes.
+
+```bash
+curl -X GET http://localhost:8080/jobs/<job_id>
 ```
 
 ### Health Routes
@@ -135,8 +153,9 @@ A `seed_locks` collection is used to avoid duplicate seeding if the service is s
 - gRPC deadlines: Gateway uses per-route timeouts: list 2s, get 1s, writes 3s.
 - Retry policy: Gateway retries transient gRPC codes with exponential backoff and jitter.
 - Idempotency: POST and DELETE support `Idempotency-Key`; the Movies Service stores request hashes and completed responses.
-- Durable jobs: POST and DELETE create `movie_jobs` before processing.
-- Worker retry/backoff: a background worker atomically locks pending jobs and retries transient failures.
+- Durable jobs: POST and DELETE create `movie_jobs` and return `202 Accepted` with a job ID in async mode.
+- Event driven writes: outbox events are published to RabbitMQ and consumed by the Movies Service worker.
+- Worker retry/backoff: workers atomically lock pending jobs and retry transient failures.
 - Circuit breaker: Gateway opens after repeated transient Movies Service failures and returns `503`.
 - Request IDs: Gateway accepts or generates `X-Request-ID`, returns it to the client, and propagates it through gRPC metadata/context.
 - Health/readiness: Gateway exposes `/health` and `/ready`; Movies Service exposes gRPC `HealthCheck`.
@@ -197,7 +216,7 @@ gen/go/movies/
 
 - API Gateway does not access MongoDB directly.
 - Movies Service owns persistence and business logic.
-- POST/DELETE are synchronous externally but tracked as jobs internally.
+- POST/DELETE default to async `202 Accepted` mode and are tracked as durable jobs.
 - MongoDB transactions are not required for this local test; unique indexes and atomic updates are used.
 - Outbox/inbox and Kubernetes manifests are left as future extensions because the required synchronous CRUD path is complete.
 

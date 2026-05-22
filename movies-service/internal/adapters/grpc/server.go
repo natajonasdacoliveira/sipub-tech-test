@@ -53,6 +53,23 @@ func (s *Server) DeleteMovie(ctx context.Context, req *moviespb.DeleteMovieReque
 	return &moviespb.DeleteMovieResponse{Deleted: true}, nil
 }
 
+func (s *Server) SubmitCreateMovie(ctx context.Context, req *moviespb.CreateMovieRequest) (*moviespb.JobResponse, error) {
+	movie := domain.Movie{ID: req.GetId(), Title: req.GetTitle(), Year: req.GetYear()}
+	job, err := s.service.SubmitCreateMovieJob(ctx, movie, idempotencyKey(req.GetContext()))
+	if err != nil {
+		return nil, toStatusError(err)
+	}
+	return &moviespb.JobResponse{Job: jobToProto(job)}, nil
+}
+
+func (s *Server) SubmitDeleteMovie(ctx context.Context, req *moviespb.DeleteMovieRequest) (*moviespb.JobResponse, error) {
+	job, err := s.service.SubmitDeleteMovieJob(ctx, req.GetId(), idempotencyKey(req.GetContext()))
+	if err != nil {
+		return nil, toStatusError(err)
+	}
+	return &moviespb.JobResponse{Job: jobToProto(job)}, nil
+}
+
 func (s *Server) GetJob(ctx context.Context, req *moviespb.GetJobRequest) (*moviespb.JobResponse, error) {
 	job, err := s.service.GetJob(ctx, req.GetId())
 	if err != nil {

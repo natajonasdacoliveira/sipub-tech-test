@@ -17,7 +17,7 @@ func NewRouter(cfg config.Config, moviesClient ports.MoviesClient, logger *slog.
 	router := gin.New()
 	router.Use(gin.Recovery(), middleware.RequestID(), middleware.Logging(logger))
 
-	movies := handlers.NewMoviesHandler(moviesClient, cfg.GetMovieTimeout, cfg.ListMoviesTimeout, cfg.WriteTimeout)
+	movies := handlers.NewMoviesHandler(moviesClient, cfg.GetMovieTimeout, cfg.ListMoviesTimeout, cfg.WriteTimeout, cfg.WriteMode)
 	health := handlers.NewHealthHandler(moviesClient)
 
 	router.GET("/", health.Index)

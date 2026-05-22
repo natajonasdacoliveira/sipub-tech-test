@@ -13,6 +13,7 @@ type Config struct {
 	GetMovieTimeout   time.Duration
 	ListMoviesTimeout time.Duration
 	WriteTimeout      time.Duration
+	WriteMode         string
 	LogLevel          string
 }
 
@@ -24,6 +25,7 @@ func Load() Config {
 		GetMovieTimeout:   time.Duration(envInt("GRPC_TIMEOUT_GET_MOVIE_MS", 1000)) * time.Millisecond,
 		ListMoviesTimeout: time.Duration(envInt("GRPC_TIMEOUT_LIST_MOVIES_MS", 2000)) * time.Millisecond,
 		WriteTimeout:      time.Duration(envInt("GRPC_TIMEOUT_WRITE_MS", 3000)) * time.Millisecond,
+		WriteMode:         env("WRITE_MODE", "async"),
 		LogLevel:          env("LOG_LEVEL", "info"),
 	}
 }

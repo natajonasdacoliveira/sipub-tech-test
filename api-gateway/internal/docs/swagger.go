@@ -60,7 +60,8 @@ const docTemplate = `{
           {"name": "movie", "in": "body", "required": true, "schema": {"$ref": "#/definitions/Movie"}}
         ],
         "responses": {
-          "201": {"description": "movie created"},
+          "202": {"description": "movie creation job accepted"},
+          "201": {"description": "movie created in sync mode"},
           "400": {"description": "invalid movie"},
           "409": {"description": "duplicate movie or idempotency conflict"},
           "503": {"description": "movies service unavailable"},
@@ -91,7 +92,8 @@ const docTemplate = `{
           {"name": "id", "in": "path", "type": "integer", "required": true}
         ],
         "responses": {
-          "204": {"description": "movie deleted"},
+          "202": {"description": "movie deletion job accepted"},
+          "204": {"description": "movie deleted in sync mode"},
           "400": {"description": "invalid id"},
           "404": {"description": "movie not found"},
           "409": {"description": "idempotency conflict"},

@@ -21,10 +21,11 @@ type MoviesHandler struct {
 	getMovieTimeout   time.Duration
 	listMoviesTimeout time.Duration
 	writeTimeout      time.Duration
+	writeMode         string
 }
 
-func NewMoviesHandler(client ports.MoviesClient, getMovieTimeout time.Duration, listMoviesTimeout time.Duration, writeTimeout time.Duration) *MoviesHandler {
-	return &MoviesHandler{client: client, getMovieTimeout: getMovieTimeout, listMoviesTimeout: listMoviesTimeout, writeTimeout: writeTimeout}
+func NewMoviesHandler(client ports.MoviesClient, getMovieTimeout time.Duration, listMoviesTimeout time.Duration, writeTimeout time.Duration, writeMode string) *MoviesHandler {
+	return &MoviesHandler{client: client, getMovieTimeout: getMovieTimeout, listMoviesTimeout: listMoviesTimeout, writeTimeout: writeTimeout, writeMode: writeMode}
 }
 
 func (h *MoviesHandler) ListMovies(c *gin.Context) {
@@ -74,6 +75,16 @@ func (h *MoviesHandler) CreateMovie(c *gin.Context) {
 	defer cancel()
 
 	key := idempotencyKey(c)
+	if h.writeMode == "async" {
+		job, err := h.client.SubmitCreateMovieJob(ctx, dto.MovieFromRequest(req), requestID(c), key)
+		if err != nil {
+			writeError(c, err)
+			return
+		}
+		c.JSON(http.StatusAccepted, dto.JobSubmissionResponse{JobID: job.ID, Status: job.Status})
+		return
+	}
+
 	movie, err := h.client.CreateMovie(ctx, dto.MovieFromRequest(req), requestID(c), key)
 	if err != nil {
 		writeError(c, err)
@@ -89,6 +100,16 @@ func (h *MoviesHandler) DeleteMovie(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), h.writeTimeout)
 	defer cancel()
+
+	if h.writeMode == "async" {
+		job, err := h.client.SubmitDeleteMovieJob(ctx, id, requestID(c), idempotencyKey(c))
+		if err != nil {
+			writeError(c, err)
+			return
+		}
+		c.JSON(http.StatusAccepted, dto.JobSubmissionResponse{JobID: job.ID, Status: job.Status})
+		return
+	}
 
 	if err := h.client.DeleteMovie(ctx, id, requestID(c), idempotencyKey(c)); err != nil {
 		writeError(c, err)

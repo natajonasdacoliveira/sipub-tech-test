@@ -14,6 +14,8 @@ type MoviesClient interface {
 	GetMovie(ctx context.Context, id int64, requestID string) (domain.Movie, error)
 	CreateMovie(ctx context.Context, movie domain.Movie, requestID string, idempotencyKey string) (domain.Movie, error)
 	DeleteMovie(ctx context.Context, id int64, requestID string, idempotencyKey string) error
+	SubmitCreateMovieJob(ctx context.Context, movie domain.Movie, requestID string, idempotencyKey string) (domain.Job, error)
+	SubmitDeleteMovieJob(ctx context.Context, id int64, requestID string, idempotencyKey string) (domain.Job, error)
 	GetJob(ctx context.Context, id string, requestID string) (domain.Job, error)
 	Health(ctx context.Context) error
 	Close() error

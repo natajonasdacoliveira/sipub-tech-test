@@ -113,6 +113,46 @@ func (c *MoviesClient) DeleteMovie(ctx context.Context, id int64, requestID stri
 	return err
 }
 
+func (c *MoviesClient) SubmitCreateMovieJob(ctx context.Context, movie domain.Movie, requestID string, idempotencyKey string) (domain.Job, error) {
+	result, err := c.execute(func() (any, error) {
+		return withRetry(ctx, idempotencyKey != "", func(ctx context.Context) (domain.Job, error) {
+			resp, err := c.client.SubmitCreateMovie(withMetadata(ctx, requestID, idempotencyKey), &moviespb.CreateMovieRequest{
+				Context: &moviespb.RequestContext{RequestId: requestID, IdempotencyKey: idempotencyKey},
+				Id:      movie.ID,
+				Title:   movie.Title,
+				Year:    movie.Year,
+			})
+			if err != nil {
+				return domain.Job{}, err
+			}
+			return protoToJob(resp.GetJob()), nil
+		})
+	})
+	if err != nil {
+		return domain.Job{}, err
+	}
+	return result.(domain.Job), nil
+}
+
+func (c *MoviesClient) SubmitDeleteMovieJob(ctx context.Context, id int64, requestID string, idempotencyKey string) (domain.Job, error) {
+	result, err := c.execute(func() (any, error) {
+		return withRetry(ctx, idempotencyKey != "", func(ctx context.Context) (domain.Job, error) {
+			resp, err := c.client.SubmitDeleteMovie(withMetadata(ctx, requestID, idempotencyKey), &moviespb.DeleteMovieRequest{
+				Context: &moviespb.RequestContext{RequestId: requestID, IdempotencyKey: idempotencyKey},
+				Id:      id,
+			})
+			if err != nil {
+				return domain.Job{}, err
+			}
+			return protoToJob(resp.GetJob()), nil
+		})
+	})
+	if err != nil {
+		return domain.Job{}, err
+	}
+	return result.(domain.Job), nil
+}
+
 func (c *MoviesClient) GetJob(ctx context.Context, id string, requestID string) (domain.Job, error) {
 	result, err := c.execute(func() (any, error) {
 		return withRetry(ctx, true, func(ctx context.Context) (domain.Job, error) {

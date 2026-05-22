@@ -14,6 +14,10 @@ type Config struct {
 	MoviesSeedPath     string
 	JobWorkerEnabled   bool
 	JobWorkerPollEvery time.Duration
+	RabbitMQURL        string
+	MovieCommandQueue  string
+	OutboxEnabled      bool
+	OutboxPollEvery    time.Duration
 	LogLevel           string
 }
 
@@ -26,6 +30,10 @@ func Load() Config {
 		MoviesSeedPath:     env("MOVIES_SEED_PATH", "movies.json"),
 		JobWorkerEnabled:   envBool("JOB_WORKER_ENABLED", true),
 		JobWorkerPollEvery: time.Duration(envInt("JOB_WORKER_POLL_INTERVAL_MS", 500)) * time.Millisecond,
+		RabbitMQURL:        env("RABBITMQ_URL", ""),
+		MovieCommandQueue:  env("MOVIE_COMMAND_QUEUE", "movie.commands"),
+		OutboxEnabled:      envBool("OUTBOX_PUBLISHER_ENABLED", false),
+		OutboxPollEvery:    time.Duration(envInt("OUTBOX_PUBLISHER_POLL_INTERVAL_MS", 500)) * time.Millisecond,
 		LogLevel:           env("LOG_LEVEL", "info"),
 	}
 }

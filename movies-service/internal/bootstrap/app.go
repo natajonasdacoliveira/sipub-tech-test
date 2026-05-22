@@ -11,6 +11,7 @@ import (
 	moviespb "github.com/sipub-tech/sipub-tech-movies/gen/go/movies"
 	grpcadapter "github.com/sipub-tech/sipub-tech-movies/movies-service/internal/adapters/grpc"
 	"github.com/sipub-tech/sipub-tech-movies/movies-service/internal/adapters/mongodb"
+	"github.com/sipub-tech/sipub-tech-movies/movies-service/internal/adapters/rabbitmq"
 	"github.com/sipub-tech/sipub-tech-movies/movies-service/internal/adapters/seed"
 	"github.com/sipub-tech/sipub-tech-movies/movies-service/internal/adapters/worker"
 	"github.com/sipub-tech/sipub-tech-movies/movies-service/internal/application"
@@ -36,6 +37,7 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	movieRepo := mongodb.NewMovieRepository(db)
 	jobRepo := mongodb.NewJobRepository(db)
 	idempotencyRepo := mongodb.NewIdempotencyRepository(db)
+	outboxRepo := mongodb.NewOutboxRepository(db)
 
 	seeder := seed.NewSeeder(db, movieRepo, seed.NewJSONLoader(cfg.MoviesSeedPath), logger)
 	if err := seeder.SeedIfEmpty(setupCtx); err != nil {
@@ -43,12 +45,39 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("seed movies: %w", err)
 	}
 
-	service := application.NewService(movieRepo, jobRepo, idempotencyRepo)
+	service := application.NewService(movieRepo, jobRepo, idempotencyRepo).WithOutbox(outboxRepo)
 	workerCtx, stopWorker := context.WithCancel(context.Background())
 	var jobWorker *worker.MovieJobWorker
 	if cfg.JobWorkerEnabled {
 		jobWorker = worker.NewMovieJobWorker(jobRepo, service, cfg.JobWorkerPollEvery, logger)
 		jobWorker.Start(workerCtx)
+	}
+
+	var rabbitConn interface{ Close() error }
+	var outboxPublisher interface {
+		Start(context.Context)
+		Wait()
+	}
+	var commandConsumer interface {
+		Start(context.Context)
+		Wait()
+	}
+	if cfg.RabbitMQURL != "" {
+		conn, err := rabbitmq.Connect(setupCtx, cfg.RabbitMQURL)
+		if err != nil {
+			stopWorker()
+			_ = client.Disconnect(context.Background())
+			return fmt.Errorf("connect rabbitmq: %w", err)
+		}
+		rabbitConn = conn
+		if cfg.OutboxEnabled {
+			publisher := rabbitmq.NewOutboxPublisher(conn, outboxRepo, cfg.MovieCommandQueue, cfg.OutboxPollEvery, logger)
+			publisher.Start(workerCtx)
+			outboxPublisher = publisher
+		}
+		consumer := rabbitmq.NewCommandConsumer(conn, jobRepo, service, cfg.MovieCommandQueue, logger)
+		consumer.Start(workerCtx)
+		commandConsumer = consumer
 	}
 
 	listener, err := net.Listen("tcp", ":"+cfg.GRPCPort)
@@ -81,6 +110,12 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	if jobWorker != nil {
 		jobWorker.Wait()
 	}
+	if outboxPublisher != nil {
+		outboxPublisher.Wait()
+	}
+	if commandConsumer != nil {
+		commandConsumer.Wait()
+	}
 
 	stopped := make(chan struct{})
 	go func() {
@@ -95,6 +130,9 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
+	if rabbitConn != nil {
+		_ = rabbitConn.Close()
+	}
 	return client.Disconnect(shutdownCtx)
 }
 

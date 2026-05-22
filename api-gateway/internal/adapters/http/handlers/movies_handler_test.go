@@ -85,6 +85,26 @@ func TestMoviesHandlerPostValidationAndIdempotencyPropagation(t *testing.T) {
 	require.Equal(t, "create-999999", client.lastIdempotencyKey)
 }
 
+func TestMoviesHandlerAsyncPostReturnsAcceptedJob(t *testing.T) {
+	client := &fakeMoviesClient{}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(middleware.RequestID())
+	handler := NewMoviesHandler(client, time.Second, time.Second, time.Second, "async")
+	router.POST("/movies/", handler.CreateMovie)
+
+	resp := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/movies/", bytes.NewBufferString(`{"id":999999,"title":"Example Movie","year":"2026"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "create-999999")
+	router.ServeHTTP(resp, req)
+
+	require.Equal(t, http.StatusAccepted, resp.Code)
+	require.Contains(t, resp.Body.String(), `"job_id":"job-create"`)
+	require.Contains(t, resp.Body.String(), `"status":"PENDING"`)
+	require.Equal(t, "create-999999", client.lastIdempotencyKey)
+}
+
 func TestMoviesHandlerDeleteMissingMapsNotFound(t *testing.T) {
 	client := &fakeMoviesClient{err: status.Error(codes.NotFound, "movie not found")}
 	router := testRouter(client)
@@ -102,7 +122,7 @@ func testRouter(client *fakeMoviesClient) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(middleware.RequestID())
-	handler := NewMoviesHandler(client, time.Second, time.Second, time.Second)
+	handler := NewMoviesHandler(client, time.Second, time.Second, time.Second, "sync")
 	router.GET("/movies/", handler.ListMovies)
 	router.GET("/movies/:id", handler.GetMovie)
 	router.POST("/movies/", handler.CreateMovie)
@@ -154,6 +174,24 @@ func (f *fakeMoviesClient) DeleteMovie(ctx context.Context, id int64, requestID 
 	f.lastRequestID = requestID
 	f.lastIdempotencyKey = idempotencyKey
 	return f.err
+}
+
+func (f *fakeMoviesClient) SubmitCreateMovieJob(ctx context.Context, movie domain.Movie, requestID string, idempotencyKey string) (domain.Job, error) {
+	f.lastRequestID = requestID
+	f.lastIdempotencyKey = idempotencyKey
+	if f.err != nil {
+		return domain.Job{}, f.err
+	}
+	return domain.Job{ID: "job-create", Type: "CREATE_MOVIE", Status: "PENDING"}, nil
+}
+
+func (f *fakeMoviesClient) SubmitDeleteMovieJob(ctx context.Context, id int64, requestID string, idempotencyKey string) (domain.Job, error) {
+	f.lastRequestID = requestID
+	f.lastIdempotencyKey = idempotencyKey
+	if f.err != nil {
+		return domain.Job{}, f.err
+	}
+	return domain.Job{ID: "job-delete", Type: "DELETE_MOVIE", Status: "PENDING"}, nil
 }
 
 func (f *fakeMoviesClient) GetJob(ctx context.Context, id string, requestID string) (domain.Job, error) {

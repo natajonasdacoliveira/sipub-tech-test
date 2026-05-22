@@ -19,12 +19,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	MoviesService_ListMovies_FullMethodName  = "/movies.MoviesService/ListMovies"
-	MoviesService_GetMovie_FullMethodName    = "/movies.MoviesService/GetMovie"
-	MoviesService_CreateMovie_FullMethodName = "/movies.MoviesService/CreateMovie"
-	MoviesService_DeleteMovie_FullMethodName = "/movies.MoviesService/DeleteMovie"
-	MoviesService_GetJob_FullMethodName      = "/movies.MoviesService/GetJob"
-	MoviesService_HealthCheck_FullMethodName = "/movies.MoviesService/HealthCheck"
+	MoviesService_ListMovies_FullMethodName        = "/movies.MoviesService/ListMovies"
+	MoviesService_GetMovie_FullMethodName          = "/movies.MoviesService/GetMovie"
+	MoviesService_CreateMovie_FullMethodName       = "/movies.MoviesService/CreateMovie"
+	MoviesService_DeleteMovie_FullMethodName       = "/movies.MoviesService/DeleteMovie"
+	MoviesService_SubmitCreateMovie_FullMethodName = "/movies.MoviesService/SubmitCreateMovie"
+	MoviesService_SubmitDeleteMovie_FullMethodName = "/movies.MoviesService/SubmitDeleteMovie"
+	MoviesService_GetJob_FullMethodName            = "/movies.MoviesService/GetJob"
+	MoviesService_HealthCheck_FullMethodName       = "/movies.MoviesService/HealthCheck"
 )
 
 // MoviesServiceClient is the client API for MoviesService service.
@@ -35,6 +37,8 @@ type MoviesServiceClient interface {
 	GetMovie(ctx context.Context, in *GetMovieRequest, opts ...grpc.CallOption) (*MovieResponse, error)
 	CreateMovie(ctx context.Context, in *CreateMovieRequest, opts ...grpc.CallOption) (*MovieResponse, error)
 	DeleteMovie(ctx context.Context, in *DeleteMovieRequest, opts ...grpc.CallOption) (*DeleteMovieResponse, error)
+	SubmitCreateMovie(ctx context.Context, in *CreateMovieRequest, opts ...grpc.CallOption) (*JobResponse, error)
+	SubmitDeleteMovie(ctx context.Context, in *DeleteMovieRequest, opts ...grpc.CallOption) (*JobResponse, error)
 	GetJob(ctx context.Context, in *GetJobRequest, opts ...grpc.CallOption) (*JobResponse, error)
 	HealthCheck(ctx context.Context, in *HealthCheckRequest, opts ...grpc.CallOption) (*HealthCheckResponse, error)
 }
@@ -87,6 +91,26 @@ func (c *moviesServiceClient) DeleteMovie(ctx context.Context, in *DeleteMovieRe
 	return out, nil
 }
 
+func (c *moviesServiceClient) SubmitCreateMovie(ctx context.Context, in *CreateMovieRequest, opts ...grpc.CallOption) (*JobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(JobResponse)
+	err := c.cc.Invoke(ctx, MoviesService_SubmitCreateMovie_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *moviesServiceClient) SubmitDeleteMovie(ctx context.Context, in *DeleteMovieRequest, opts ...grpc.CallOption) (*JobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(JobResponse)
+	err := c.cc.Invoke(ctx, MoviesService_SubmitDeleteMovie_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *moviesServiceClient) GetJob(ctx context.Context, in *GetJobRequest, opts ...grpc.CallOption) (*JobResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(JobResponse)
@@ -115,6 +139,8 @@ type MoviesServiceServer interface {
 	GetMovie(context.Context, *GetMovieRequest) (*MovieResponse, error)
 	CreateMovie(context.Context, *CreateMovieRequest) (*MovieResponse, error)
 	DeleteMovie(context.Context, *DeleteMovieRequest) (*DeleteMovieResponse, error)
+	SubmitCreateMovie(context.Context, *CreateMovieRequest) (*JobResponse, error)
+	SubmitDeleteMovie(context.Context, *DeleteMovieRequest) (*JobResponse, error)
 	GetJob(context.Context, *GetJobRequest) (*JobResponse, error)
 	HealthCheck(context.Context, *HealthCheckRequest) (*HealthCheckResponse, error)
 	mustEmbedUnimplementedMoviesServiceServer()
@@ -138,6 +164,12 @@ func (UnimplementedMoviesServiceServer) CreateMovie(context.Context, *CreateMovi
 }
 func (UnimplementedMoviesServiceServer) DeleteMovie(context.Context, *DeleteMovieRequest) (*DeleteMovieResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteMovie not implemented")
+}
+func (UnimplementedMoviesServiceServer) SubmitCreateMovie(context.Context, *CreateMovieRequest) (*JobResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SubmitCreateMovie not implemented")
+}
+func (UnimplementedMoviesServiceServer) SubmitDeleteMovie(context.Context, *DeleteMovieRequest) (*JobResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SubmitDeleteMovie not implemented")
 }
 func (UnimplementedMoviesServiceServer) GetJob(context.Context, *GetJobRequest) (*JobResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetJob not implemented")
@@ -238,6 +270,42 @@ func _MoviesService_DeleteMovie_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MoviesService_SubmitCreateMovie_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateMovieRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MoviesServiceServer).SubmitCreateMovie(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MoviesService_SubmitCreateMovie_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MoviesServiceServer).SubmitCreateMovie(ctx, req.(*CreateMovieRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MoviesService_SubmitDeleteMovie_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteMovieRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MoviesServiceServer).SubmitDeleteMovie(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MoviesService_SubmitDeleteMovie_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MoviesServiceServer).SubmitDeleteMovie(ctx, req.(*DeleteMovieRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _MoviesService_GetJob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetJobRequest)
 	if err := dec(in); err != nil {
@@ -296,6 +364,14 @@ var MoviesService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteMovie",
 			Handler:    _MoviesService_DeleteMovie_Handler,
+		},
+		{
+			MethodName: "SubmitCreateMovie",
+			Handler:    _MoviesService_SubmitCreateMovie_Handler,
+		},
+		{
+			MethodName: "SubmitDeleteMovie",
+			Handler:    _MoviesService_SubmitDeleteMovie_Handler,
 		},
 		{
 			MethodName: "GetJob",

@@ -19,6 +19,7 @@ type Service struct {
 	movies      ports.MovieRepository
 	jobs        ports.JobRepository
 	idempotency ports.IdempotencyRepository
+	outbox      ports.OutboxRepository
 	now         func() time.Time
 	newID       func() string
 }
@@ -40,6 +41,11 @@ func (s *Service) WithClock(now func() time.Time) *Service {
 
 func (s *Service) WithIDGenerator(newID func() string) *Service {
 	s.newID = newID
+	return s
+}
+
+func (s *Service) WithOutbox(outbox ports.OutboxRepository) *Service {
+	s.outbox = outbox
 	return s
 }
 
@@ -201,6 +207,129 @@ func (s *Service) DeleteMovie(ctx context.Context, id int64, idempotencyKey stri
 	return nil
 }
 
+func (s *Service) SubmitCreateMovieJob(ctx context.Context, movie domain.Movie, idempotencyKey string) (domain.Job, error) {
+	if err := movie.Validate(); err != nil {
+		return domain.Job{}, err
+	}
+	requestHash, err := requestHash(domain.JobTypeCreateMovie, struct {
+		ID    int64  `json:"id"`
+		Title string `json:"title"`
+		Year  string `json:"year"`
+	}{ID: movie.ID, Title: movie.Title, Year: movie.Year})
+	if err != nil {
+		return domain.Job{}, err
+	}
+	if idempotencyKey != "" {
+		existing, handled, err := s.handleExistingJobIdempotency(ctx, idempotencyKey, requestHash)
+		if err != nil || handled {
+			return existing, err
+		}
+	}
+
+	now := s.now()
+	job := domain.Job{
+		ID:             s.newID(),
+		Type:           domain.JobTypeCreateMovie,
+		IdempotencyKey: idempotencyKey,
+		MovieID:        movie.ID,
+		Payload:        &movie,
+		Status:         domain.JobStatusPending,
+		MaxAttempts:    5,
+		NextRunAt:      now,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if idempotencyKey != "" {
+		record := domain.IdempotencyRecord{
+			Key:         idempotencyKey,
+			Operation:   domain.JobTypeCreateMovie,
+			RequestHash: requestHash,
+			Status:      domain.IdempotencyStatusProcessing,
+			JobID:       job.ID,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		}
+		if err := s.idempotency.Create(ctx, record); err != nil {
+			if errors.Is(err, domain.ErrIdempotencyConflict) {
+				existing, handled, replayErr := s.handleExistingJobIdempotency(ctx, idempotencyKey, requestHash)
+				if replayErr != nil || handled {
+					return existing, replayErr
+				}
+			}
+			return domain.Job{}, err
+		}
+	}
+	if err := s.jobs.Create(ctx, job); err != nil {
+		s.failIdempotency(ctx, idempotencyKey)
+		return domain.Job{}, err
+	}
+	if err := s.appendJobOutbox(ctx, job); err != nil {
+		s.failIdempotency(ctx, idempotencyKey)
+		return domain.Job{}, err
+	}
+	return job, nil
+}
+
+func (s *Service) SubmitDeleteMovieJob(ctx context.Context, id int64, idempotencyKey string) (domain.Job, error) {
+	if id <= 0 {
+		return domain.Job{}, domain.ErrInvalidID
+	}
+	requestHash, err := requestHash(domain.JobTypeDeleteMovie, struct {
+		ID int64 `json:"id"`
+	}{ID: id})
+	if err != nil {
+		return domain.Job{}, err
+	}
+	if idempotencyKey != "" {
+		existing, handled, err := s.handleExistingJobIdempotency(ctx, idempotencyKey, requestHash)
+		if err != nil || handled {
+			return existing, err
+		}
+	}
+
+	now := s.now()
+	job := domain.Job{
+		ID:             s.newID(),
+		Type:           domain.JobTypeDeleteMovie,
+		IdempotencyKey: idempotencyKey,
+		MovieID:        id,
+		Status:         domain.JobStatusPending,
+		MaxAttempts:    5,
+		NextRunAt:      now,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if idempotencyKey != "" {
+		record := domain.IdempotencyRecord{
+			Key:         idempotencyKey,
+			Operation:   domain.JobTypeDeleteMovie,
+			RequestHash: requestHash,
+			Status:      domain.IdempotencyStatusProcessing,
+			JobID:       job.ID,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		}
+		if err := s.idempotency.Create(ctx, record); err != nil {
+			if errors.Is(err, domain.ErrIdempotencyConflict) {
+				existing, handled, replayErr := s.handleExistingJobIdempotency(ctx, idempotencyKey, requestHash)
+				if replayErr != nil || handled {
+					return existing, replayErr
+				}
+			}
+			return domain.Job{}, err
+		}
+	}
+	if err := s.jobs.Create(ctx, job); err != nil {
+		s.failIdempotency(ctx, idempotencyKey)
+		return domain.Job{}, err
+	}
+	if err := s.appendJobOutbox(ctx, job); err != nil {
+		s.failIdempotency(ctx, idempotencyKey)
+		return domain.Job{}, err
+	}
+	return job, nil
+}
+
 func (s *Service) GetJob(ctx context.Context, id string) (domain.Job, error) {
 	if id == "" {
 		return domain.Job{}, domain.ErrJobNotFound
@@ -240,11 +369,24 @@ func (s *Service) ProcessMovieJob(ctx context.Context, job domain.Job) error {
 	}
 
 	if err == nil {
+		if job.IdempotencyKey != "" {
+			if job.Type == domain.JobTypeCreateMovie && job.Payload != nil {
+				if completeErr := s.idempotency.Complete(ctx, job.IdempotencyKey, 201, job.Payload); completeErr != nil {
+					return completeErr
+				}
+			}
+			if job.Type == domain.JobTypeDeleteMovie {
+				if completeErr := s.idempotency.Complete(ctx, job.IdempotencyKey, 204, nil); completeErr != nil {
+					return completeErr
+				}
+			}
+		}
 		return s.jobs.MarkCompleted(ctx, job.ID, s.now())
 	}
 
 	attempts := job.Attempts + 1
 	if isPermanentJobError(err) || attempts >= job.MaxAttempts {
+		s.failIdempotency(ctx, job.IdempotencyKey)
 		markErr := s.jobs.MarkFailed(ctx, job.ID, attempts, err.Error(), s.now())
 		if markErr != nil {
 			return markErr
@@ -258,6 +400,24 @@ func (s *Service) ProcessMovieJob(ctx context.Context, job domain.Job) error {
 		return markErr
 	}
 	return err
+}
+
+func (s *Service) handleExistingJobIdempotency(ctx context.Context, key string, hash string) (domain.Job, bool, error) {
+	record, err := s.idempotency.Get(ctx, key)
+	if errors.Is(err, domain.ErrIdempotencyNotFound) {
+		return domain.Job{}, false, nil
+	}
+	if err != nil {
+		return domain.Job{}, false, err
+	}
+	if record.RequestHash != hash {
+		return domain.Job{}, true, domain.ErrIdempotencyConflict
+	}
+	job, err := s.jobs.Get(ctx, record.JobID)
+	if err != nil {
+		return domain.Job{}, true, err
+	}
+	return job, true, nil
 }
 
 func (s *Service) handleExistingIdempotency(ctx context.Context, key string, hash string) (*domain.Movie, bool, error) {
@@ -282,6 +442,31 @@ func (s *Service) failIdempotency(ctx context.Context, key string) {
 		return
 	}
 	_ = s.idempotency.Fail(ctx, key)
+}
+
+func (s *Service) appendJobOutbox(ctx context.Context, job domain.Job) error {
+	if s.outbox == nil {
+		return nil
+	}
+	payload, err := json.Marshal(struct {
+		JobID string `json:"job_id"`
+	}{JobID: job.ID})
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	return s.outbox.Append(ctx, domain.OutboxEvent{
+		ID:            s.newID(),
+		EventType:     "MOVIE_JOB_SUBMITTED",
+		AggregateType: "MOVIE_JOB",
+		AggregateID:   job.ID,
+		Payload:       payload,
+		Status:        domain.OutboxStatusPending,
+		MaxAttempts:   5,
+		NextRunAt:     now,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	})
 }
 
 func requestHash(operation domain.JobType, body any) (string, error) {

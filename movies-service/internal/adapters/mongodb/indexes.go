@@ -24,6 +24,11 @@ func EnsureIndexes(ctx context.Context, db *mongo.Database) error {
 			{Keys: bson.D{{Key: "key", Value: 1}}, Options: options.Index().SetUnique(true).SetName("idempotency_key_unique")},
 			{Keys: bson.D{{Key: "created_at", Value: 1}}, Options: options.Index().SetName("idempotency_created_at")},
 		},
+		"outbox_events": {
+			{Keys: bson.D{{Key: "status", Value: 1}}, Options: options.Index().SetName("outbox_status")},
+			{Keys: bson.D{{Key: "next_run_at", Value: 1}}, Options: options.Index().SetName("outbox_next_run_at")},
+			{Keys: bson.D{{Key: "locked_until", Value: 1}}, Options: options.Index().SetName("outbox_locked_until")},
+		},
 		"seed_locks": {
 			{Keys: bson.D{{Key: "key", Value: 1}}, Options: options.Index().SetUnique(true).SetName("seed_locks_key_unique")},
 		},
