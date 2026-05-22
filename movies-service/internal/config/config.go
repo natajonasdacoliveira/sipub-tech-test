@@ -1,0 +1,62 @@
+package config
+
+import (
+	"os"
+	"strconv"
+	"time"
+)
+
+type Config struct {
+	AppEnv             string
+	GRPCPort           string
+	MongoURI           string
+	MongoDatabase      string
+	MoviesSeedPath     string
+	JobWorkerEnabled   bool
+	JobWorkerPollEvery time.Duration
+	LogLevel           string
+}
+
+func Load() Config {
+	return Config{
+		AppEnv:             env("APP_ENV", "local"),
+		GRPCPort:           env("GRPC_PORT", "50051"),
+		MongoURI:           env("MONGO_URI", "mongodb://localhost:27017"),
+		MongoDatabase:      env("MONGO_DATABASE", "sipub_movies"),
+		MoviesSeedPath:     env("MOVIES_SEED_PATH", "movies.json"),
+		JobWorkerEnabled:   envBool("JOB_WORKER_ENABLED", true),
+		JobWorkerPollEvery: time.Duration(envInt("JOB_WORKER_POLL_INTERVAL_MS", 500)) * time.Millisecond,
+		LogLevel:           env("LOG_LEVEL", "info"),
+	}
+}
+
+func env(key string, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func envBool(key string, fallback bool) bool {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
