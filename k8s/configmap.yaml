@@ -7,8 +7,14 @@ data:
   APP_ENV: local
   HTTP_PORT: "8080"
   GRPC_PORT: "50051"
+  STORAGE_PROVIDER: mongodb
   MONGO_URI: mongodb://mongodb:27017
   MONGO_DATABASE: sipub_movies
+  AWS_REGION: us-east-1
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+  DYNAMODB_ENDPOINT: http://localstack:4566
+  DYNAMODB_TABLE_PREFIX: ""
   MOVIES_SEED_PATH: /app/movies.json
   JOB_WORKER_ENABLED: "true"
   JOB_WORKER_POLL_INTERVAL_MS: "500"

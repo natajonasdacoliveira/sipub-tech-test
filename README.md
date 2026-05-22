@@ -15,6 +15,7 @@ Client -> API Gateway REST -> Movies Service gRPC -> MongoDB
 - gRPC and Protocol Buffers
 - MongoDB official Go driver
 - RabbitMQ for optional async writes
+- LocalStack/DynamoDB optional storage adapter
 - Docker Compose
 - Swagger UI through `swaggo/gin-swagger`
 - Testify for mocks/assertions
@@ -34,13 +35,20 @@ API index: http://localhost:8080
 Swagger:  http://localhost:8080/swagger/index.html
 ```
 
-The stack starts three containers:
+The default stack starts these containers:
 
 - `api-gateway`
 - `movies-service`
 - `mongodb`
+- `rabbitmq`
 
 MongoDB data is persisted in the `mongodb_data` Docker volume.
+
+MongoDB is the default storage provider. To run the optional LocalStack/DynamoDB adapter:
+
+```bash
+STORAGE_PROVIDER=dynamodb docker compose --profile dynamodb up --build
+```
 
 ## REST API Documentation
 
