@@ -40,9 +40,16 @@ The default stack starts these containers:
 - `api-gateway`
 - `movies-service`
 - `mongodb`
-- `rabbitmq`
 
 MongoDB data is persisted in the `mongodb_data` Docker volume.
+
+To run the optional event-driven async write mode with RabbitMQ:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.event.yml up --build
+```
+
+In event-driven mode, POST and DELETE return `202 Accepted` with a durable job ID and the Movies Service publishes/consumes job commands through RabbitMQ.
 
 MongoDB is the default storage provider. To run the optional LocalStack/DynamoDB adapter:
 
@@ -70,7 +77,7 @@ curl -X GET http://localhost:8080/movies/8
 
 ### `POST /movies/`
 
-Submits a movie creation job in the default async mode. Clients should send `Idempotency-Key` when they may retry externally. If missing, the Gateway generates one for the internal gRPC request.
+Creates a movie in the default synchronous mode. Clients should send `Idempotency-Key` when they may retry externally. If missing, the Gateway generates one for the internal gRPC request.
 
 ```bash
 curl -X POST http://localhost:8080/movies/ \
@@ -79,7 +86,17 @@ curl -X POST http://localhost:8080/movies/ \
   -d '{"id":999999,"title":"Example Movie","year":"2026"}'
 ```
 
-Default async response:
+Default response:
+
+```json
+{
+  "id": 999999,
+  "title": "Example Movie",
+  "year": "2026"
+}
+```
+
+In optional event-driven mode the response is `202 Accepted`:
 
 ```json
 {
@@ -90,7 +107,7 @@ Default async response:
 
 ### `DELETE /movies/{id}`
 
-Submits a movie deletion job in the default async mode. Repeating the same DELETE with the same idempotency key replays the stored job result.
+Deletes a movie in the default synchronous mode. Repeating the same DELETE with the same idempotency key replays the stored result.
 
 ```bash
 curl -X DELETE http://localhost:8080/movies/999999 \
@@ -99,7 +116,7 @@ curl -X DELETE http://localhost:8080/movies/999999 \
 
 ### `GET /jobs/{id}`
 
-Returns durable job status for async writes.
+Returns durable job status. This is most useful in optional event-driven mode.
 
 ```bash
 curl -X GET http://localhost:8080/jobs/<job_id>
@@ -161,8 +178,8 @@ A `seed_locks` collection is used to avoid duplicate seeding if the service is s
 - gRPC deadlines: Gateway uses per-route timeouts: list 2s, get 1s, writes 3s.
 - Retry policy: Gateway retries transient gRPC codes with exponential backoff and jitter.
 - Idempotency: POST and DELETE support `Idempotency-Key`; the Movies Service stores request hashes and completed responses.
-- Durable jobs: POST and DELETE create `movie_jobs` and return `202 Accepted` with a job ID in async mode.
-- Event driven writes: outbox events are published to RabbitMQ and consumed by the Movies Service worker.
+- Durable jobs: POST and DELETE create `movie_jobs`; default HTTP behavior remains synchronous, while optional async mode returns `202 Accepted` with a job ID.
+- Event driven writes: optional async mode publishes outbox events to RabbitMQ and consumes them in the Movies Service.
 - Worker retry/backoff: workers atomically lock pending jobs and retry transient failures.
 - Circuit breaker: Gateway opens after repeated transient Movies Service failures and returns `503`.
 - Request IDs: Gateway accepts or generates `X-Request-ID`, returns it to the client, and propagates it through gRPC metadata/context.
@@ -205,8 +222,10 @@ api-gateway/
 
 movies-service/
   cmd/movies
+  internal/adapters/dynamodb
   internal/adapters/grpc
   internal/adapters/mongodb
+  internal/adapters/rabbitmq
   internal/adapters/seed
   internal/adapters/worker
   internal/application
@@ -224,13 +243,15 @@ gen/go/movies/
 
 - API Gateway does not access MongoDB directly.
 - Movies Service owns persistence and business logic.
-- POST/DELETE default to async `202 Accepted` mode and are tracked as durable jobs.
+- POST/DELETE are synchronous by default and still tracked as durable jobs internally.
+- Optional event-driven mode switches POST/DELETE to `202 Accepted` through RabbitMQ.
+- Optional LocalStack/DynamoDB mode keeps the same repository ports and swaps storage adapters.
 - MongoDB transactions are not required for this local test; unique indexes and atomic updates are used.
-- Outbox/inbox and Kubernetes manifests are left as future extensions because the required synchronous CRUD path is complete.
+- Kubernetes manifests are included as optional deployment examples.
 
 ## Optional Implementation Plans
 
-The optional extras requested in the challenge are documented as implementation plans:
+The optional extras requested in the challenge are implemented and their plan notes are kept here:
 
 - [Kubernetes](docs/plans/kubernetes-plan.md)
 - [Event Driven Async Writes](docs/plans/event-driven-plan.md)

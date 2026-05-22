@@ -165,14 +165,14 @@ Unit tests:
 Optional integration tests:
 
 ```bash
-docker compose up -d localstack
+docker compose --profile dynamodb up -d localstack
 go test -tags=integration ./movies-service/internal/adapters/dynamodb/...
 ```
 
 Manual validation:
 
 ```bash
-STORAGE_PROVIDER=dynamodb docker compose up --build
+STORAGE_PROVIDER=dynamodb docker compose --profile dynamodb up --build
 curl http://localhost:8080/movies/
 ```
 

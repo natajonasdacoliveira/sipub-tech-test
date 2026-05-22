@@ -80,7 +80,7 @@ OUTBOX_PUBLISHER_ENABLED=true
 OUTBOX_PUBLISHER_POLL_INTERVAL_MS=500
 ```
 
-Use `WRITE_MODE=sync` only if preserving the original synchronous behavior is needed during local comparison. For this optional implementation, async is the documented default.
+The required Docker Compose path keeps `WRITE_MODE=sync`. The optional event-driven path enables these settings through `docker-compose.event.yml`.
 
 ## Data Flow
 
@@ -144,7 +144,8 @@ Scenarios:
 
 ## Acceptance Criteria
 
-- `docker compose up --build` starts API Gateway, Movies Service, MongoDB, and RabbitMQ.
+- `docker compose up --build` starts the required API Gateway, Movies Service, and MongoDB stack.
+- `docker compose -f docker-compose.yml -f docker-compose.event.yml up --build` adds RabbitMQ and enables async writes.
 - `POST /movies/` returns `202` with a job ID.
 - `DELETE /movies/{id}` returns `202` with a job ID.
 - `GET /jobs/{id}` shows status transitions.

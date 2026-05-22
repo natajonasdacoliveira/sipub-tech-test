@@ -85,10 +85,12 @@ func (r *IdempotencyRepository) Complete(ctx context.Context, key string, status
 		TableName: aws.String(r.table),
 		Key:       stringKey("key", key),
 		ExpressionAttributeNames: map[string]string{
-			"#status": "status",
+			"#key":      "key",
+			"#response": "response",
+			"#status":   "status",
 		},
 		ExpressionAttributeValues: values,
-		UpdateExpression:          aws.String("SET #status = :status, response_status_code = :status_code, response = :response, updated_at = :updated_at"),
+		UpdateExpression:          aws.String("SET #status = :status, response_status_code = :status_code, #response = :response, updated_at = :updated_at"),
 		ConditionExpression:       aws.String("attribute_exists(#key)"),
 	})
 	if isConditionalCheck(err) {
@@ -102,6 +104,7 @@ func (r *IdempotencyRepository) Fail(ctx context.Context, key string) error {
 		TableName: aws.String(r.table),
 		Key:       stringKey("key", key),
 		ExpressionAttributeNames: map[string]string{
+			"#key":    "key",
 			"#status": "status",
 		},
 		ExpressionAttributeValues: map[string]types.AttributeValue{

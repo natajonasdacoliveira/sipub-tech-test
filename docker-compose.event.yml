@@ -1,0 +1,25 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: sipub-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  movies-service:
+    environment:
+      JOB_WORKER_ENABLED: "false"
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      OUTBOX_PUBLISHER_ENABLED: "true"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  api-gateway:
+    environment:
+      WRITE_MODE: async
