@@ -28,22 +28,43 @@ func NewMovieRepository(db *mongo.Database) *MovieRepository {
 	return &MovieRepository{db: db, collection: db.Collection("movies")}
 }
 
-func (r *MovieRepository) List(ctx context.Context) ([]domain.Movie, error) {
-	cursor, err := r.collection.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{Key: "id", Value: 1}}))
-	if err != nil {
-		return nil, err
+func (r *MovieRepository) List(ctx context.Context, cursor int64, limit int) ([]domain.Movie, int64, error) {
+	filter := bson.M{}
+	if cursor > 0 {
+		filter["id"] = bson.M{"$gt": cursor}
 	}
-	defer cursor.Close(ctx)
+
+	findOpts := options.Find().
+		SetSort(bson.D{{Key: "id", Value: 1}}).
+		SetLimit(int64(limit) + 1)
+
+	cur, err := r.collection.Find(ctx, filter, findOpts)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer cur.Close(ctx)
 
 	var docs []movieDoc
-	if err := cursor.All(ctx, &docs); err != nil {
-		return nil, err
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, 0, err
 	}
+
+	hasNext := len(docs) > limit
+	if hasNext {
+		docs = docs[:limit]
+	}
+
 	movies := make([]domain.Movie, 0, len(docs))
 	for _, doc := range docs {
 		movies = append(movies, doc.toDomain())
 	}
-	return movies, nil
+
+	var nextCursor int64
+	if hasNext {
+		nextCursor = docs[len(docs)-1].ID
+	}
+
+	return movies, nextCursor, nil
 }
 
 func (r *MovieRepository) Get(ctx context.Context, id int64) (domain.Movie, error) {

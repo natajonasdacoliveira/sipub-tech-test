@@ -14,6 +14,11 @@ type MovieResponse struct {
 	Year  string `json:"year" example:"1894"`
 }
 
+type ListMoviesResponse struct {
+	Movies     []MovieResponse `json:"movies"`
+	NextCursor int64           `json:"next_cursor"`
+}
+
 func MovieToResponse(movie domain.Movie) MovieResponse {
 	return MovieResponse{ID: movie.ID, Title: movie.Title, Year: movie.Year}
 }

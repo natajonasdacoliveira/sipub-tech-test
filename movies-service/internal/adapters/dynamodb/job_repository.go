@@ -105,11 +105,15 @@ func (r *JobRepository) MarkProcessing(ctx context.Context, id string, now time.
 			":pending":    &types.AttributeValueMemberS{Value: string(domain.JobStatusPending)},
 			":lock":       &types.AttributeValueMemberS{Value: formatTime(lockUntil)},
 			":now":        &types.AttributeValueMemberS{Value: formatTime(now)},
+			":empty":      &types.AttributeValueMemberS{Value: ""},
 		},
 		UpdateExpression:    aws.String("SET #status = :processing, locked_until = :lock, updated_at = :now"),
-		ConditionExpression: aws.String("attribute_exists(id) AND #status = :pending"),
+		ConditionExpression: aws.String("attribute_exists(id) AND #status = :pending AND next_run_at <= :now AND (attribute_not_exists(locked_until) OR locked_until = :empty OR locked_until < :now)"),
 	})
-	return mapMissingJob(err)
+	if isConditionalCheck(err) {
+		return domain.ErrJobNotClaimable
+	}
+	return err
 }
 
 func (r *JobRepository) MarkCompleted(ctx context.Context, id string, now time.Time) error {
@@ -158,7 +162,24 @@ func (r *JobRepository) MarkFailed(ctx context.Context, id string, attempts int,
 }
 
 func (r *JobRepository) Release(ctx context.Context, id string, now time.Time) error {
-	return r.updateStatus(ctx, id, domain.JobStatusPending, now, nil, "SET #status = :status, updated_at = :now REMOVE locked_until")
+	_, err := r.client.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName: aws.String(r.table),
+		Key:       stringKey("id", id),
+		ExpressionAttributeNames: map[string]string{
+			"#status": "status",
+		},
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":pending":    &types.AttributeValueMemberS{Value: string(domain.JobStatusPending)},
+			":processing": &types.AttributeValueMemberS{Value: string(domain.JobStatusProcessing)},
+			":now":        &types.AttributeValueMemberS{Value: formatTime(now)},
+		},
+		UpdateExpression:    aws.String("SET #status = :pending, updated_at = :now REMOVE locked_until"),
+		ConditionExpression: aws.String("attribute_exists(id) AND #status = :processing"),
+	})
+	if isConditionalCheck(err) {
+		return domain.ErrJobNotClaimable
+	}
+	return err
 }
 
 func (r *JobRepository) updateStatus(ctx context.Context, id string, status domain.JobStatus, now time.Time, extra map[string]types.AttributeValue, expression string) error {

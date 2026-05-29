@@ -13,6 +13,14 @@ func movieToProto(movie domain.Movie) *moviespb.Movie {
 	return &moviespb.Movie{Id: movie.ID, Title: movie.Title, Year: movie.Year}
 }
 
+func moviesToProto(movies []domain.Movie) []*moviespb.Movie {
+	pb := make([]*moviespb.Movie, len(movies))
+	for i, m := range movies {
+		pb[i] = movieToProto(m)
+	}
+	return pb
+}
+
 func jobToProto(job domain.Job) *moviespb.Job {
 	return &moviespb.Job{
 		Id:        job.ID,

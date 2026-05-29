@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BASE_URL="${BASE_URL:-http://localhost:8080}"
+[ -f .env ] && set -a && source .env && set +a
+HTTP_PORT="${HTTP_PORT:-8080}"
+BASE_URL="${BASE_URL:-http://localhost:${HTTP_PORT}}"
 MOVIE_ID="${MOVIE_ID:-$((900000 + RANDOM * 10 + RANDOM % 10))}"
 CREATE_KEY="${CREATE_KEY:-smoke-create-${MOVIE_ID}}"
 DELETE_KEY="${DELETE_KEY:-smoke-delete-${MOVIE_ID}}"
@@ -62,7 +64,7 @@ poll_job_completed() {
   local job_id="$1"
   for _ in $(seq 1 30); do
     local status
-    status="$(request GET "/jobs/${job_id}")"
+    status="$(request GET "/v1/jobs/${job_id}")"
     require_status "$status" "200" "job ${job_id} readable"
     if body | grep -q '"status":"COMPLETED"'; then
       echo "OK   job ${job_id}: COMPLETED"
@@ -88,7 +90,7 @@ require_status "$status" "200" "health"
 
 wait_for_ready
 
-status="$(request GET /movies/)"
+status="$(request GET /v1/movies/)"
 require_status "$status" "200" "list movies"
 if ! body | grep -q '"id":8'; then
   echo "FAIL list movies: seeded movie id 8 not found in response" >&2
@@ -97,11 +99,11 @@ if ! body | grep -q '"id":8'; then
 fi
 echo "OK   seed data: movie id 8 present"
 
-status="$(request GET /movies/8)"
+status="$(request GET /v1/movies/8)"
 require_status "$status" "200" "get seeded movie"
 
 payload="{\"id\":${MOVIE_ID},\"title\":\"${TITLE}\",\"year\":\"${YEAR}\"}"
-status="$(request POST /movies/ -H "Content-Type: application/json" -H "Idempotency-Key: ${CREATE_KEY}" -d "$payload")"
+status="$(request POST /v1/movies/ -H "Content-Type: application/json" -H "Idempotency-Key: ${CREATE_KEY}" -d "$payload")"
 if [[ "$status" == "201" ]]; then
   echo "OK   create movie: HTTP 201"
 elif [[ "$status" == "202" ]]; then
@@ -117,16 +119,16 @@ else
   require_status "$status" "201" "create movie"
 fi
 
-status="$(request POST /movies/ -H "Content-Type: application/json" -H "Idempotency-Key: ${CREATE_KEY}" -d "$payload")"
+status="$(request POST /v1/movies/ -H "Content-Type: application/json" -H "Idempotency-Key: ${CREATE_KEY}" -d "$payload")"
 case "$status" in
   201|202) echo "OK   repeated create idempotency: HTTP ${status}" ;;
   *) require_status "$status" "201" "repeated create idempotency" ;;
 esac
 
-status="$(request GET "/movies/${MOVIE_ID}")"
+status="$(request GET "/v1/movies/${MOVIE_ID}")"
 require_status "$status" "200" "get created movie"
 
-status="$(request DELETE "/movies/${MOVIE_ID}" -H "Idempotency-Key: ${DELETE_KEY}")"
+status="$(request DELETE "/v1/movies/${MOVIE_ID}" -H "Idempotency-Key: ${DELETE_KEY}")"
 if [[ "$status" == "204" ]]; then
   echo "OK   delete movie: HTTP 204"
 elif [[ "$status" == "202" ]]; then
@@ -142,13 +144,13 @@ else
   require_status "$status" "204" "delete movie"
 fi
 
-status="$(request DELETE "/movies/${MOVIE_ID}" -H "Idempotency-Key: ${DELETE_KEY}")"
+status="$(request DELETE "/v1/movies/${MOVIE_ID}" -H "Idempotency-Key: ${DELETE_KEY}")"
 case "$status" in
   204|202) echo "OK   repeated delete idempotency: HTTP ${status}" ;;
   *) require_status "$status" "204" "repeated delete idempotency" ;;
 esac
 
-status="$(request GET "/movies/${MOVIE_ID}")"
+status="$(request GET "/v1/movies/${MOVIE_ID}")"
 require_status "$status" "404" "get deleted movie"
 
 echo "Smoke test passed."

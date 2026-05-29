@@ -84,11 +84,28 @@ func (r *JobRepository) AcquireNext(ctx context.Context, now time.Time, lockFor 
 }
 
 func (r *JobRepository) MarkProcessing(ctx context.Context, id string, now time.Time, lockUntil time.Time) error {
-	return r.update(ctx, id, bson.M{"$set": bson.M{
+	filter := bson.M{
+		"_id":         id,
+		"status":      string(domain.JobStatusPending),
+		"next_run_at": bson.M{"$lte": now},
+		"$or": []bson.M{
+			{"locked_until": bson.M{"$exists": false}},
+			{"locked_until": nil},
+			{"locked_until": bson.M{"$lt": now}},
+		},
+	}
+	result, err := r.collection.UpdateOne(ctx, filter, bson.M{"$set": bson.M{
 		"status":       string(domain.JobStatusProcessing),
 		"locked_until": lockUntil,
 		"updated_at":   now,
 	}})
+	if err != nil {
+		return err
+	}
+	if result.MatchedCount == 0 {
+		return domain.ErrJobNotClaimable
+	}
+	return nil
 }
 
 func (r *JobRepository) MarkCompleted(ctx context.Context, id string, now time.Time) error {
@@ -122,11 +139,21 @@ func (r *JobRepository) MarkFailed(ctx context.Context, id string, attempts int,
 }
 
 func (r *JobRepository) Release(ctx context.Context, id string, now time.Time) error {
-	return r.update(ctx, id, bson.M{"$set": bson.M{
+	result, err := r.collection.UpdateOne(ctx, bson.M{
+		"_id":    id,
+		"status": string(domain.JobStatusProcessing),
+	}, bson.M{"$set": bson.M{
 		"status":       string(domain.JobStatusPending),
 		"locked_until": nil,
 		"updated_at":   now,
 	}})
+	if err != nil {
+		return err
+	}
+	if result.MatchedCount == 0 {
+		return domain.ErrJobNotClaimable
+	}
+	return nil
 }
 
 func (r *JobRepository) update(ctx context.Context, id string, update bson.M) error {

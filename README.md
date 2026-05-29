@@ -1,258 +1,302 @@
 # Sipub Tech Movies API
 
-## Overview
+## Visão Geral
 
-Small Go microservices system for a Movies CRUD technical test. The public API is REST, the internal service-to-service contract is gRPC/Protocol Buffers, and MongoDB is owned only by the Movies Service.
+Sistema de microsserviços em Go para um CRUD de filmes (teste técnico). A API pública é REST, o contrato interno entre serviços é gRPC/Protocol Buffers, e o MongoDB é de propriedade exclusiva do Movies Service.
 
 ```text
 Client -> API Gateway REST -> Movies Service gRPC -> MongoDB
 ```
 
-## Reviewer Quick Start
+A arquitetura segue o padrão **Ports & Adapters (Hexagonal Architecture)**:
+- **API Gateway** — adaptador HTTP (REST) que se comunica com o domínio via porta `MoviesClient` e adaptador gRPC
+- **Movies Service** — domínio + aplicação + portas de repositório, implementadas por adaptadores concretos (MongoDB, DynamoDB)
+
+## Início Rápido
 
 ```bash
 docker compose up --build
 ```
 
-In another terminal:
+Em outro terminal:
 
 ```bash
 curl http://localhost:8080/ready
-curl http://localhost:8080/movies/
+curl http://localhost:8080/v1/movies/
 ./scripts/smoke.sh
 ```
 
-## Technologies
+## Tecnologias
 
 - Go 1.23
-- Gin
-- gRPC and Protocol Buffers
-- MongoDB official Go driver
-- RabbitMQ for optional async writes
-- LocalStack/DynamoDB optional storage adapter
-- Docker Compose
-- Swagger UI through `swaggo/gin-swagger`
-- Testify for mocks/assertions
-- `sony/gobreaker` circuit breaker
+- Gin (roteador HTTP)
+- gRPC e Protocol Buffers (contrato interno)
+- MongoDB driver oficial Go (persistência padrão)
+- RabbitMQ (modo async opcional)
+- LocalStack/DynamoDB (adaptador de armazenamento opcional)
+- Docker Compose (infraestrutura local)
+- Swagger UI via `swaggo/gin-swagger`
+- Testify para mocks e asserções
+- `sony/gobreaker` circuit breaker (resiliência)
 
-## How to Run
+## Infraestrutura
 
-```bash
-docker compose up --build
+### Topologia Docker Compose
+
+O arquivo [`docker-compose.yml`](docker-compose.yml) define a stack padrão com três serviços:
+
+| Container       | Função                                    | Porta(s)        |
+|-----------------|-------------------------------------------|-----------------|
+| `api-gateway`   | Proxy REST → gRPC, circuit breaker, rate limiter | `8080` (HTTP)  |
+| `movies-service`| Lógica de negócio, persistência, seeding, workers | `50051` (gRPC)  |
+| `mongodb`       | Banco de dados (replica set single-node)  | `27017`         |
+
+### Fluxo de Dados
+
+```
+Cliente
+  ↓ HTTP/JSON :8080
+api-gateway
+  ↓ gRPC :50051  (com deadlines, retry, circuit breaker)
+movies-service
+  ↓ driver MongoDB
+mongodb (replica set rs0)
 ```
 
-Then open:
+O MongoDB roda como **replica set de nó único** (`rs0`) para habilitar *transações multi-documento*, usadas para proteger operações de escrita + idempotência + jobs de forma atômica.
 
-```text
-REST API: http://localhost:8080/movies/
-API index: http://localhost:8080
-Swagger:  http://localhost:8080/swagger/index.html
-```
+### Inicialização (Bootstrap)
 
-The default stack starts these containers:
+O **movies-service** ao iniciar:
 
-- `api-gateway`
-- `movies-service`
-- `mongodb`
+1. Conecta ao MongoDB
+2. Garante a criação de índices (índice único em `movies.id`)
+3. Verifica se a coleção `movies` já possui documentos
+4. Se vazia, carrega o arquivo [`movies.json`](movies.json)
+5. Valida cada registro (ID positivo, título não vazio, ano com 4 dígitos)
+6. Insere em lote com `InsertMany` (duplicatas ignoradas)
+7. Usa a coleção `seed_locks` com `FindOneAndUpdate` atômico para evitar seeding duplicado em cenários de escala horizontal
 
-MongoDB data is persisted in the `mongodb_data` Docker volume.
+### Rede e Descoberta
 
-Environment variables are documented in [.env.example](.env.example). The Compose files provide local defaults, so copying the file is optional.
+- Os containers se comunicam pela rede interna do Compose
+- O `api-gateway` descobre o `movies-service` pelo nome DNS `movies-service:50051`
+- Health checks sequenciais: `mongodb → movies-service → api-gateway`
 
-To run the optional event-driven async write mode with RabbitMQ:
+### Variáveis de Ambiente
+
+Documentadas em [.env.example](.env.example). Os arquivos Compose fornecem valores padrão locais, então copiar o arquivo é opcional.
+
+### Modo Event-Driven (RabbitMQ)
+
+Com RabbitMQ, POST e DELETE retornam `202 Accepted` com um job ID durável:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.event.yml up --build
 ```
 
-In event-driven mode, POST and DELETE return `202 Accepted` with a durable job ID and the Movies Service publishes/consumes job commands through RabbitMQ.
+Nesse modo:
+- O `api-gateway` muda para `WRITE_MODE=async`
+- O `movies-service` publica comandos no RabbitMQ via outbox pattern (eventual consistency)
+- Um worker interno consome comandos, processa com retry/backoff e atualiza o job
 
-MongoDB is the default storage provider. To run the optional LocalStack/DynamoDB adapter:
+### Modo DynamoDB (LocalStack)
 
 ```bash
 STORAGE_PROVIDER=dynamodb docker compose --profile dynamodb up --build
 ```
 
-## REST API Documentation
+Nesse modo:
+- O `movies-service` usa o adaptador DynamoDB em vez do MongoDB
+- O `localstack` é iniciado (perfil `dynamodb`)
+- A mesma interface `MovieRepository` é implementada por [`movies-service/internal/adapters/dynamodb/movie_repository.go`](movies-service/internal/adapters/dynamodb/movie_repository.go), usando `Scan` para listagem e `PutItem` condicional para criação
 
-### `GET /movies/`
+## Paginação por Cursor
 
-Returns all movies.
+O endpoint `GET /v1/movies/` suporta paginação baseada em cursor para navegação eficiente em grandes coleções.
 
-```bash
-curl -X GET http://localhost:8080/movies/
-```
+### Comportamento
 
-### `GET /movies/{id}`
+| Parâmetro | Tipo   | Obrigatório | Descrição                                         |
+|-----------|--------|-------------|---------------------------------------------------|
+| `cursor`  | int    | Não         | ID do último filme da página anterior. Se omitido, retorna a primeira página. |
+| `limit`   | int    | Não         | Número máximo de filmes por página (padrão: 20, máximo: 100). |
 
-Returns one movie by the public numeric movie ID from `movies.json`.
-
-```bash
-curl -X GET http://localhost:8080/movies/8
-```
-
-### `POST /movies/`
-
-Creates a movie in the default synchronous mode. Clients should send `Idempotency-Key` when they may retry externally. If missing, the Gateway generates one for the internal gRPC request.
-
-```bash
-curl -X POST http://localhost:8080/movies/ \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: create-movie-999999" \
-  -d '{"id":999999,"title":"Example Movie","year":"2026"}'
-```
-
-Default response:
+### Resposta
 
 ```json
 {
-  "id": 999999,
-  "title": "Example Movie",
-  "year": "2026"
+  "data": [
+    {"id": 1, "title": "Filme A", "year": "2020"},
+    {"id": 2, "title": "Filme B", "year": "2021"}
+  ],
+  "next_cursor": 2,
+  "total": 50
 }
 ```
 
-In optional event-driven mode the response is `202 Accepted`:
+| Campo         | Tipo   | Descrição                                      |
+|---------------|--------|------------------------------------------------|
+| `data`        | array  | Lista de filmes da página atual.               |
+| `next_cursor` | int    | ID do último filme retornado. Use como `cursor` na próxima requisição. Se `null`, não há mais páginas. |
+| `total`       | int    | Número total de filmes (estimativa ou contagem exata). |
 
-```json
-{
-  "job_id": "uuid",
-  "status": "PENDING"
-}
-```
+### Exemplos
 
-### `DELETE /movies/{id}`
-
-Deletes a movie in the default synchronous mode. Repeating the same DELETE with the same idempotency key replays the stored result.
+Primeira página:
 
 ```bash
-curl -X DELETE http://localhost:8080/movies/999999 \
-  -H "Idempotency-Key: delete-movie-999999"
+curl -X GET 'http://localhost:8080/v1/movies/?limit=10'
 ```
 
-### `GET /jobs/{id}`
-
-Returns durable job status. This is most useful in optional event-driven mode.
+Próxima página:
 
 ```bash
-curl -X GET http://localhost:8080/jobs/<job_id>
+curl -X GET 'http://localhost:8080/v1/movies/?cursor=10&limit=10'
 ```
 
-### Health Routes
+### Fluxo Interno
 
-```bash
-curl http://localhost:8080/health
-curl http://localhost:8080/ready
+```
+Cliente
+  ↓ GET /v1/movies/?cursor=10&limit=20
+API Gateway
+  ↓ gRPC ListMoviesRequest { context, cursor: 10, limit: 20 }
+Movies Service
+  ↓ movie_repository.List(ctx, cursor, limit)
+MongoDB: db.movies.find({ id: { $gt: cursor } }).sort({ id: 1 }).limit(limit)
+DynamoDB: Scan com ExclusiveStartKey e Limit
 ```
 
-`/health` checks the Gateway process. `/ready` checks the Gateway can reach the Movies Service.
+### Notas de Implementação
 
-## Response Examples
+- O cursor é o campo `id` (numérico e indexado), garantindo ordenação consistente
+- A ordenação é ascendente por `id` (já implementada no adapter MongoDB)
+- No DynamoDB, o cursor é mapeado para `ExclusiveStartKey` com o sort key `id`
+- O campo `total` usa o método `Count()` já existente em `MovieRepository`
+- A paginação é *keyset-based* (cursor): mais eficiente que `OFFSET` tradicional, pois não requer a contagem de registros anteriores
 
-Successful movie response:
+## Contrato gRPC
 
-```json
-{
-  "id": 8,
-  "title": "Edison Kinetoscopic Record of a Sneeze (1894)",
-  "year": "1894"
+O contrato Protocol Buffers é centralizado em [`proto/movies.proto`](proto/movies.proto). Os arquivos Go gerados estão commitados em [`gen/go/movies`](gen/go/movies), eliminando a necessidade de instalar `protoc`.
+
+O API Gateway envia campos `RequestContext` para:
+
+- `request_id` — identificador único da requisição (propagado em metadados gRPC)
+- `idempotency_key` — chave para idempotência em POST e DELETE
+
+### Serviço gRPC
+
+```protobuf
+service MoviesService {
+  rpc ListMovies(ListMoviesRequest) returns (ListMoviesResponse);
+  rpc GetMovie(GetMovieRequest) returns (MovieResponse);
+  rpc CreateMovie(CreateMovieRequest) returns (MovieResponse);
+  rpc DeleteMovie(DeleteMovieRequest) returns (DeleteMovieResponse);
+  rpc SubmitCreateMovie(CreateMovieRequest) returns (JobResponse);
+  rpc SubmitDeleteMovie(DeleteMovieRequest) returns (JobResponse);
+  rpc GetJob(GetJobRequest) returns (JobResponse);
+  rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
 }
 ```
 
-Error response:
+## Seeding do Banco
 
-```json
-{
-  "error": "movie not found"
-}
+Na inicialização do Movies Service:
+
+1. Conecta ao MongoDB.
+2. Garante índices (índice único em `movies.id`).
+3. Verifica se a coleção `movies` já possui documentos.
+4. Se vazia, carrega [`movies.json`](movies.json).
+5. Valida registros (positivo, não vazio, 4 dígitos).
+6. Insere com índice único em `movies.id`.
+7. Usa `seed_locks` para evitar seeding duplicado em escala.
+
+## Confiabilidade e Tratamento de Falhas
+
+- **gRPC deadlines**: Gateway usa timeouts por rota: list 2s, get 1s, writes 3s.
+- **Política de retry**: Gateway repete códigos gRPC transientes com backoff exponencial e jitter.
+- **Idempotência**: POST e DELETE suportam `Idempotency-Key`; o Movies Service armazena hashes de requisição e respostas completas.
+- **Circuit breaker**: Gateway abre após falhas repetidas do Movies Service e retorna `503`.
+- **Request IDs**: Gateway aceita ou gera `X-Request-ID`, retorna ao cliente e propaga via metadados gRPC.
+- **Health/readiness**: Gateway expõe `/health` (processo) e `/ready` (conectividade gRPC); Movies Service expõe `HealthCheck` gRPC.
+- **Desligamento gracioso**: Ambos os serviços tratam `SIGINT`/`SIGTERM` para drenar requisições pendentes.
+- **Workers**: Workers de job atomically lock tarefas pendentes e fazem retry com backoff em falhas transientes.
+
+## Padrões de Código
+
+### Estrutura de Pacotes (Ports & Adapters)
+
+```
+internal/
+  domain/       # Entidades e regras de negócio (sem dependências externas)
+  ports/        # Interfaces (contratos) que o domínio espera
+  application/  # Casos de uso (orquestra portas)
+  adapters/     # Implementações concretas (HTTP, gRPC, MongoDB, DynamoDB, RabbitMQ)
+  bootstrap/    # Inicialização e injeção de dependências
+  config/       # Configuração via variáveis de ambiente
+  resilience/   # Backoff, jitter, circuit breaker
 ```
 
-## gRPC Contract
+### Convenções
 
-The protobuf contract is centralized at [proto/movies.proto](proto/movies.proto). Generated Go files are committed under [gen/go/movies](gen/go/movies), so reviewers do not need to install `protoc`.
+- **Interface no consumidor**: as portas ficam em `internal/ports/` e são implementadas pelos adaptadores
+- **Domain sem dependências**: o pacote `domain` não importa drivers, frameworks ou bibliotecas externas
+- **Repositório transacional**: `Transactor` abstrai transações MongoDB; `WithTransactor` injeta no service
+- **Construtor funcional**: `NewService().WithClock().WithOutbox()` para composição opcional
+- **Idempotência no middleware**: a chave é extraída no handler HTTP e propagada até o repositório
+- **Testes com in-memory**: `memoryMovieRepo` implementa `MovieRepository` sem mock externo
 
-The API Gateway sends `RequestContext` fields for:
+## Testes
 
-- `request_id`
-- `idempotency_key`
-
-## Database Seeding
-
-On Movies Service startup:
-
-1. Connect to MongoDB.
-2. Ensure indexes.
-3. Check whether `movies` already has documents.
-4. If empty, load [movies.json](movies.json).
-5. Validate records.
-6. Insert with a unique index on `movies.id`.
-
-A `seed_locks` collection is used to avoid duplicate seeding if the service is scaled later.
-
-## Reliability and Failure Handling
-
-- gRPC deadlines: Gateway uses per-route timeouts: list 2s, get 1s, writes 3s.
-- Retry policy: Gateway retries transient gRPC codes with exponential backoff and jitter.
-- Idempotency: POST and DELETE support `Idempotency-Key`; the Movies Service stores request hashes and completed responses.
-- Durable jobs: POST and DELETE create `movie_jobs`; default HTTP behavior remains synchronous, while optional async mode returns `202 Accepted` with a job ID.
-- Event driven writes: optional async mode publishes outbox events to RabbitMQ and consumes them in the Movies Service.
-- Worker retry/backoff: workers atomically lock pending jobs and retry transient failures.
-- Circuit breaker: Gateway opens after repeated transient Movies Service failures and returns `503`.
-- Request IDs: Gateway accepts or generates `X-Request-ID`, returns it to the client, and propagates it through gRPC metadata/context.
-- Health/readiness: Gateway exposes `/health` and `/ready`; Movies Service exposes gRPC `HealthCheck`.
-- Graceful shutdown: both services handle `SIGINT`/`SIGTERM`.
-
-## Tests
-
-The repository uses a single root Go module. Run tests with:
+O repositório usa um único módulo Go. Execute os testes com:
 
 ```bash
 go test ./...
 ```
 
-If Go is not installed locally, use Docker:
+Sem Go instalado localmente, use Docker:
 
 ```bash
 docker run --rm -v "$PWD":/workspace -w /workspace golang:1.23-bookworm go test ./...
 ```
 
-Run the smoke script against a running stack:
+Execute o script de smoke contra a stack em execução:
 
 ```bash
 ./scripts/smoke.sh
 ```
 
-Run tagged integration tests against a running stack:
+Testes de integração com tag específica:
 
 ```bash
 go test -tags=integration ./tests/integration
 ```
 
-Docker-only integration test command:
+Testes de integração via Docker:
 
 ```bash
 docker run --rm --network host -v "$PWD":/workspace -w /workspace golang:1.23-bookworm go test -tags=integration ./tests/integration
 ```
 
-Coverage includes:
+Cobertura:
 
-- Movies Service unit tests without mocks using in-memory repositories.
-- Movies Service unit tests with `testify/mock`.
-- API Gateway handler tests with a mocked `MoviesClient` port.
-- Retry and circuit breaker unit tests.
-- HTTP integration smoke coverage for the running Compose stack.
+- Movies Service: testes unitários com repositórios in-memory e com `testify/mock`.
+- API Gateway: testes de handler com `MoviesClient` mockado.
+- Resiliência: testes de retry e circuit breaker.
+- Integração: cobertura smoke HTTP contra a stack Compose.
 
 ## Kubernetes
 
-Optional Kubernetes manifests are under [k8s](k8s). Validate them locally with:
+Manifests opcionais em [k8s](k8s). Valide localmente com:
 
 ```bash
 ./scripts/validate-k8s.sh
 ```
 
-The validation script uses local `kubeconform` when available and otherwise falls back to a Dockerized `kubeconform` image. If Docker is unavailable, it can fall back to `kubectl --dry-run=client`.
+O script usa `kubeconform` local ou Docker, com fallback para `kubectl --dry-run=client`.
 
-## Project Structure
+## Estrutura do Projeto
 
 ```text
 api-gateway/
@@ -287,20 +331,14 @@ scripts/
 tests/integration/
 ```
 
-## Notes and Trade-offs
+## Observações e Trade-offs
 
-- API Gateway does not access MongoDB directly.
-- Movies Service owns persistence and business logic.
-- POST/DELETE are synchronous by default and still tracked as durable jobs internally.
-- Optional event-driven mode switches POST/DELETE to `202 Accepted` through RabbitMQ.
-- Optional LocalStack/DynamoDB mode keeps the same repository ports and swaps storage adapters.
-- MongoDB transactions are not required for this local test; unique indexes and atomic updates are used.
-- Kubernetes manifests are included as optional deployment examples.
+- **API Gateway não acessa MongoDB diretamente.** Todo dado passa pelo contrato gRPC.
+- **Movies Service é dono da persistência e lógica de negócio.** Domínio e aplicação dependem apenas de portas.
+- **POST/DELETE síncronos por padrão**, com transações MongoDB.
+- **Modo event-driven opcional** troca POST/DELETE para `202 Accepted` via RabbitMQ (outbox + worker).
+- **Modo DynamoDB opcional** mantém as mesmas portas de repositório e troca apenas o adaptador.
+- **MongoDB como replica set single-node** para habilitar transações multi-documento.
+- **Manifests Kubernetes** inclusos como exemplo opcional de deploy.
 
-## Optional Implementation Plans
 
-The optional extras requested in the challenge are implemented and their plan notes are kept here:
-
-- [Kubernetes](docs/plans/kubernetes-plan.md)
-- [Event Driven Async Writes](docs/plans/event-driven-plan.md)
-- [LocalStack DynamoDB Alternative](docs/plans/localstack-dynamodb-plan.md)

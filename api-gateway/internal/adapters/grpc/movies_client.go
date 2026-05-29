@@ -38,26 +38,37 @@ func (c *MoviesClient) Close() error {
 	return c.conn.Close()
 }
 
-func (c *MoviesClient) ListMovies(ctx context.Context, requestID string) ([]domain.Movie, error) {
+func (c *MoviesClient) ListMovies(ctx context.Context, requestID string, cursor int64, limit int) ([]domain.Movie, int64, error) {
+	type listResult struct {
+		movies     []domain.Movie
+		nextCursor int64
+	}
 	result, err := c.execute(func() (any, error) {
-		return withRetry(ctx, true, func(ctx context.Context) ([]domain.Movie, error) {
+		return withRetry(ctx, true, func(ctx context.Context) (listResult, error) {
+			limitVal := int32(limit)
+			if limit <= 0 {
+				limitVal = 20
+			}
 			resp, err := c.client.ListMovies(withMetadata(ctx, requestID, ""), &moviespb.ListMoviesRequest{
 				Context: &moviespb.RequestContext{RequestId: requestID},
+				Cursor:  cursor,
+				Limit:   limitVal,
 			})
 			if err != nil {
-				return nil, err
+				return listResult{}, err
 			}
 			movies := make([]domain.Movie, 0, len(resp.GetMovies()))
 			for _, movie := range resp.GetMovies() {
 				movies = append(movies, protoToMovie(movie))
 			}
-			return movies, nil
+			return listResult{movies: movies, nextCursor: resp.GetNextCursor()}, nil
 		})
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return result.([]domain.Movie), nil
+	res := result.(listResult)
+	return res.movies, res.nextCursor, nil
 }
 
 func (c *MoviesClient) GetMovie(ctx context.Context, id int64, requestID string) (domain.Movie, error) {

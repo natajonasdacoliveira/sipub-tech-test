@@ -3,6 +3,7 @@ package dynamodb
 import (
 	"context"
 	"errors"
+	"sort"
 	"strconv"
 	"time"
 
@@ -30,20 +31,44 @@ func NewMovieRepository(client *dynamodb.Client, table string) *MovieRepository 
 	return &MovieRepository{client: client, table: table}
 }
 
-func (r *MovieRepository) List(ctx context.Context) ([]domain.Movie, error) {
-	out, err := r.client.Scan(ctx, &dynamodb.ScanInput{TableName: aws.String(r.table)})
-	if err != nil {
-		return nil, err
+func (r *MovieRepository) List(ctx context.Context, cursor int64, limit int) ([]domain.Movie, int64, error) {
+	input := &dynamodb.ScanInput{
+		TableName: aws.String(r.table),
+		Limit:     aws.Int32(int32(limit) + 1),
 	}
+	if cursor > 0 {
+		input.ExclusiveStartKey = movieKey(cursor)
+	}
+
+	out, err := r.client.Scan(ctx, input)
+	if err != nil {
+		return nil, 0, err
+	}
+
 	movies := make([]domain.Movie, 0, len(out.Items))
 	for _, item := range out.Items {
 		var doc movieItem
 		if err := attributevalue.UnmarshalMap(item, &doc); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		movies = append(movies, doc.toDomain())
 	}
-	return movies, nil
+
+	sort.Slice(movies, func(i, j int) bool {
+		return movies[i].ID < movies[j].ID
+	})
+
+	hasNext := len(movies) > limit
+	if hasNext {
+		movies = movies[:limit]
+	}
+
+	var nextCursor int64
+	if hasNext {
+		nextCursor = movies[len(movies)-1].ID
+	}
+
+	return movies, nextCursor, nil
 }
 
 func (r *MovieRepository) Get(ctx context.Context, id int64) (domain.Movie, error) {
@@ -104,13 +129,45 @@ func (r *MovieRepository) Count(ctx context.Context) (int64, error) {
 }
 
 func (r *MovieRepository) BulkCreate(ctx context.Context, movies []domain.Movie) error {
-	for _, movie := range movies {
-		err := r.Create(ctx, movie)
-		if err != nil && !errors.Is(err, domain.ErrMovieAlreadyExists) {
+	const maxBatchSize = 25
+	for i := 0; i < len(movies); i += maxBatchSize {
+		end := i + maxBatchSize
+		if end > len(movies) {
+			end = len(movies)
+		}
+		chunk := movies[i:end]
+		if err := r.batchWrite(ctx, chunk); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (r *MovieRepository) batchWrite(ctx context.Context, movies []domain.Movie) error {
+	writeReqs := make([]types.WriteRequest, len(movies))
+	for i, movie := range movies {
+		item, err := attributevalue.MarshalMap(movieToItem(movie))
+		if err != nil {
+			return err
+		}
+		writeReqs[i] = types.WriteRequest{PutRequest: &types.PutRequest{Item: item}}
+	}
+
+	input := &dynamodb.BatchWriteItemInput{
+		RequestItems: map[string][]types.WriteRequest{r.table: writeReqs},
+	}
+
+	for {
+		out, err := r.client.BatchWriteItem(ctx, input)
+		if err != nil {
+			return err
+		}
+		unprocessed := out.UnprocessedItems[r.table]
+		if len(unprocessed) == 0 {
+			return nil
+		}
+		input.RequestItems[r.table] = unprocessed
+	}
 }
 
 func (r *MovieRepository) Ping(ctx context.Context) error {

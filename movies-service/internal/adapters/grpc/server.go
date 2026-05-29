@@ -18,15 +18,19 @@ func NewServer(service *application.Service) *Server {
 }
 
 func (s *Server) ListMovies(ctx context.Context, req *moviespb.ListMoviesRequest) (*moviespb.ListMoviesResponse, error) {
-	movies, err := s.service.ListMovies(ctx)
+	limit := int(req.GetLimit())
+	if limit <= 0 {
+		limit = 20
+	}
+
+	movies, nextCursor, err := s.service.ListMovies(ctx, req.GetCursor(), limit)
 	if err != nil {
 		return nil, toStatusError(err)
 	}
-	response := &moviespb.ListMoviesResponse{Movies: make([]*moviespb.Movie, 0, len(movies))}
-	for _, movie := range movies {
-		response.Movies = append(response.Movies, movieToProto(movie))
-	}
-	return response, nil
+	return &moviespb.ListMoviesResponse{
+		Movies:     moviesToProto(movies),
+		NextCursor: nextCursor,
+	}, nil
 }
 
 func (s *Server) GetMovie(ctx context.Context, req *moviespb.GetMovieRequest) (*moviespb.MovieResponse, error) {

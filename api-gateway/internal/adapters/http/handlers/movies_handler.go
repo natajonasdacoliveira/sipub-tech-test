@@ -32,7 +32,13 @@ func (h *MoviesHandler) ListMovies(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), h.listMoviesTimeout)
 	defer cancel()
 
-	movies, err := h.client.ListMovies(ctx, requestID(c))
+	cursor, _ := strconv.ParseInt(c.Query("cursor"), 10, 64)
+	limit := 20
+	if l, err := strconv.Atoi(c.Query("limit")); err == nil && l > 0 && l <= 100 {
+		limit = l
+	}
+
+	movies, nextCursor, err := h.client.ListMovies(ctx, requestID(c), cursor, limit)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -41,7 +47,7 @@ func (h *MoviesHandler) ListMovies(c *gin.Context) {
 	for _, movie := range movies {
 		response = append(response, dto.MovieToResponse(movie))
 	}
-	c.JSON(http.StatusOK, response)
+	c.JSON(http.StatusOK, dto.ListMoviesResponse{Movies: response, NextCursor: nextCursor})
 }
 
 func (h *MoviesHandler) GetMovie(c *gin.Context) {
@@ -63,10 +69,6 @@ func (h *MoviesHandler) GetMovie(c *gin.Context) {
 func (h *MoviesHandler) CreateMovie(c *gin.Context) {
 	var req dto.MovieRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "invalid movie"})
-		return
-	}
-	if req.ID <= 0 || req.Title == "" || len(req.Year) != 4 {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "invalid movie"})
 		return
 	}

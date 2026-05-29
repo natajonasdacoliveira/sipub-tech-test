@@ -63,6 +63,55 @@ func TestServiceIdempotencyReplayAndConflict(t *testing.T) {
 	require.ErrorIs(t, err, domain.ErrIdempotencyConflict)
 }
 
+func TestServiceConcurrentIdempotentRequests(t *testing.T) {
+	ctx := context.Background()
+	movies := newMemoryMovieRepo()
+	idem := newMemoryIdempotencyRepo()
+	service := NewService(movies, newMemoryJobRepo(), idem)
+
+	var wg sync.WaitGroup
+	results := make(chan error, 10)
+	movie := domain.Movie{ID: 50, Title: "Concurrent", Year: "2026"}
+
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := service.CreateMovie(ctx, movie, "concurrent-50")
+			results <- err
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	for err := range results {
+		if err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}
+
+	count, err := movies.Count(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), count, "only one movie should be persisted despite concurrent requests")
+
+	record, err := idem.Get(ctx, "concurrent-50")
+	require.NoError(t, err)
+	require.Equal(t, domain.IdempotencyStatusCompleted, record.Status)
+}
+
+func TestServiceSyncWritesDoNotEnqueueWorkerJobs(t *testing.T) {
+	ctx := context.Background()
+	movies := newMemoryMovieRepo()
+	jobs := newMemoryJobRepo()
+	service := NewService(movies, jobs, newMemoryIdempotencyRepo())
+
+	_, err := service.CreateMovie(ctx, domain.Movie{ID: 15, Title: "Sync", Year: "2026"}, "create-sync")
+	require.NoError(t, err)
+
+	_, err = jobs.AcquireNext(ctx, time.Now().UTC(), 30*time.Second)
+	require.ErrorIs(t, err, domain.ErrNoPendingJobs)
+}
+
 func TestServiceJobRetryAndFailure(t *testing.T) {
 	ctx := context.Background()
 	movies := newMemoryMovieRepo()
@@ -126,6 +175,22 @@ func TestJobRepositoryDoesNotAcquireLockedJobTwice(t *testing.T) {
 	require.ErrorIs(t, err, domain.ErrNoPendingJobs)
 }
 
+func TestJobRepositoryMarkProcessingRequiresClaimableJob(t *testing.T) {
+	ctx := context.Background()
+	jobs := newMemoryJobRepo()
+	now := time.Date(2026, 5, 21, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, jobs.Create(ctx, domain.Job{
+		ID:        "job-future",
+		Type:      domain.JobTypeCreateMovie,
+		Payload:   &domain.Movie{ID: 30, Title: "Future", Year: "2026"},
+		Status:    domain.JobStatusPending,
+		NextRunAt: now.Add(time.Minute),
+	}))
+
+	err := jobs.MarkProcessing(ctx, "job-future", now, now.Add(30*time.Second))
+	require.ErrorIs(t, err, domain.ErrJobNotClaimable)
+}
+
 func TestServiceWithMocksListAndDuplicateCreate(t *testing.T) {
 	ctx := context.Background()
 	movies := new(mockMovieRepository)
@@ -133,19 +198,14 @@ func TestServiceWithMocksListAndDuplicateCreate(t *testing.T) {
 	idem := new(mockIdempotencyRepository)
 	service := NewService(movies, jobs, idem)
 
-	movies.On("List", mock.Anything).Return([]domain.Movie{{ID: 1, Title: "Mocked", Year: "2026"}}, nil).Once()
-	list, err := service.ListMovies(ctx)
+	movies.On("List", mock.Anything, int64(0), 20).Return([]domain.Movie{{ID: 1, Title: "Mocked", Year: "2026"}}, int64(0), nil).Once()
+	list, _, err := service.ListMovies(ctx, 0, 20)
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	movies.AssertExpectations(t)
 
 	movie := domain.Movie{ID: 1, Title: "Mocked", Year: "2026"}
-	jobs.On("Create", mock.Anything, mock.MatchedBy(func(job domain.Job) bool {
-		return job.Type == domain.JobTypeCreateMovie && job.MovieID == 1
-	})).Return(nil).Once()
-	jobs.On("MarkProcessing", mock.Anything, mock.AnythingOfType("string"), mock.Anything, mock.Anything).Return(nil).Once()
 	movies.On("Create", mock.Anything, movie).Return(domain.ErrMovieAlreadyExists).Once()
-	jobs.On("MarkFailed", mock.Anything, mock.AnythingOfType("string"), 1, domain.ErrMovieAlreadyExists.Error(), mock.Anything).Return(nil).Once()
 
 	_, err = service.CreateMovie(ctx, movie, "")
 	require.ErrorIs(t, err, domain.ErrMovieAlreadyExists)
@@ -175,14 +235,14 @@ func newMemoryMovieRepo() *memoryMovieRepo {
 	return &memoryMovieRepo{movies: map[int64]domain.Movie{}}
 }
 
-func (r *memoryMovieRepo) List(ctx context.Context) ([]domain.Movie, error) {
+func (r *memoryMovieRepo) List(ctx context.Context, cursor int64, limit int) ([]domain.Movie, int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	movies := make([]domain.Movie, 0, len(r.movies))
 	for _, movie := range r.movies {
 		movies = append(movies, movie)
 	}
-	return movies, nil
+	return movies, 0, nil
 }
 
 func (r *memoryMovieRepo) Get(ctx context.Context, id int64) (domain.Movie, error) {
@@ -283,11 +343,23 @@ func (r *memoryJobRepo) AcquireNext(ctx context.Context, now time.Time, lockFor 
 }
 
 func (r *memoryJobRepo) MarkProcessing(ctx context.Context, id string, now time.Time, lockUntil time.Time) error {
-	return r.update(id, func(job *domain.Job) {
-		job.Status = domain.JobStatusProcessing
-		job.LockedUntil = &lockUntil
-		job.UpdatedAt = now
-	})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	job, ok := r.jobs[id]
+	if !ok {
+		return domain.ErrJobNotFound
+	}
+	if job.Status != domain.JobStatusPending || job.NextRunAt.After(now) {
+		return domain.ErrJobNotClaimable
+	}
+	if job.LockedUntil != nil && job.LockedUntil.After(now) {
+		return domain.ErrJobNotClaimable
+	}
+	job.Status = domain.JobStatusProcessing
+	job.LockedUntil = &lockUntil
+	job.UpdatedAt = now
+	r.jobs[id] = job
+	return nil
 }
 
 func (r *memoryJobRepo) MarkCompleted(ctx context.Context, id string, now time.Time) error {
@@ -321,11 +393,20 @@ func (r *memoryJobRepo) MarkFailed(ctx context.Context, id string, attempts int,
 }
 
 func (r *memoryJobRepo) Release(ctx context.Context, id string, now time.Time) error {
-	return r.update(id, func(job *domain.Job) {
-		job.Status = domain.JobStatusPending
-		job.LockedUntil = nil
-		job.UpdatedAt = now
-	})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	job, ok := r.jobs[id]
+	if !ok {
+		return domain.ErrJobNotFound
+	}
+	if job.Status != domain.JobStatusProcessing {
+		return domain.ErrJobNotClaimable
+	}
+	job.Status = domain.JobStatusPending
+	job.LockedUntil = nil
+	job.UpdatedAt = now
+	r.jobs[id] = job
+	return nil
 }
 
 func (r *memoryJobRepo) update(id string, mutate func(*domain.Job)) error {
@@ -397,9 +478,9 @@ func (r *memoryIdempotencyRepo) Fail(ctx context.Context, key string) error {
 
 type mockMovieRepository struct{ mock.Mock }
 
-func (m *mockMovieRepository) List(ctx context.Context) ([]domain.Movie, error) {
-	args := m.Called(ctx)
-	return args.Get(0).([]domain.Movie), args.Error(1)
+func (m *mockMovieRepository) List(ctx context.Context, cursor int64, limit int) ([]domain.Movie, int64, error) {
+	args := m.Called(ctx, cursor, limit)
+	return args.Get(0).([]domain.Movie), args.Get(1).(int64), args.Error(2)
 }
 func (m *mockMovieRepository) Get(ctx context.Context, id int64) (domain.Movie, error) {
 	args := m.Called(ctx, id)

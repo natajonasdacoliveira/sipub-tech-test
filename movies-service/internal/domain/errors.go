@@ -12,6 +12,7 @@ var (
 	ErrJobNotFound          = errors.New("job not found")
 	ErrJobAlreadyCompleted  = errors.New("job already completed")
 	ErrJobInProgress        = errors.New("job is still processing")
+	ErrJobNotClaimable      = errors.New("job is not available for processing")
 	ErrNoPendingJobs        = errors.New("no pending jobs")
 	ErrNoPendingOutboxEvent = errors.New("no pending outbox events")
 	ErrTransient            = errors.New("transient failure")

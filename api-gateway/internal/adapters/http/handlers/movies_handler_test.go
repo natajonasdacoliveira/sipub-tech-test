@@ -23,7 +23,7 @@ func TestMoviesHandlerListAndGet(t *testing.T) {
 	router := testRouter(client)
 
 	resp := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/movies/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/movies/", nil)
 	req.Header.Set("X-Request-ID", "req-list")
 	router.ServeHTTP(resp, req)
 	require.Equal(t, http.StatusOK, resp.Code)
@@ -31,7 +31,7 @@ func TestMoviesHandlerListAndGet(t *testing.T) {
 	require.Equal(t, "req-list", client.lastRequestID)
 
 	resp = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/movies/8", nil)
+	req = httptest.NewRequest(http.MethodGet, "/v1/movies/8", nil)
 	router.ServeHTTP(resp, req)
 	require.Equal(t, http.StatusOK, resp.Code)
 	require.Contains(t, resp.Body.String(), "Seeded")
@@ -56,7 +56,7 @@ func TestMoviesHandlerErrorMapping(t *testing.T) {
 			client := &fakeMoviesClient{err: tt.err}
 			router := testRouter(client)
 			resp := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodGet, "/movies/8", nil)
+			req := httptest.NewRequest(http.MethodGet, "/v1/movies/8", nil)
 			router.ServeHTTP(resp, req)
 			require.Equal(t, tt.status, resp.Code)
 			require.Contains(t, resp.Body.String(), tt.body)
@@ -69,13 +69,13 @@ func TestMoviesHandlerPostValidationAndIdempotencyPropagation(t *testing.T) {
 	router := testRouter(client)
 
 	resp := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/movies/", bytes.NewBufferString(`{"id":0,"title":"","year":"26"}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/movies/", bytes.NewBufferString(`{"id":0,"title":"","year":"26"}`))
 	req.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(resp, req)
 	require.Equal(t, http.StatusBadRequest, resp.Code)
 
 	resp = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/movies/", bytes.NewBufferString(`{"id":999999,"title":"Example Movie","year":"2026"}`))
+	req = httptest.NewRequest(http.MethodPost, "/v1/movies/", bytes.NewBufferString(`{"id":999999,"title":"Example Movie","year":"2026"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Request-ID", "req-create")
 	req.Header.Set("Idempotency-Key", "create-999999")
@@ -91,10 +91,10 @@ func TestMoviesHandlerAsyncPostReturnsAcceptedJob(t *testing.T) {
 	router := gin.New()
 	router.Use(middleware.RequestID())
 	handler := NewMoviesHandler(client, time.Second, time.Second, time.Second, "async")
-	router.POST("/movies/", handler.CreateMovie)
+	router.POST("/v1/movies/", handler.CreateMovie)
 
 	resp := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/movies/", bytes.NewBufferString(`{"id":999999,"title":"Example Movie","year":"2026"}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/movies/", bytes.NewBufferString(`{"id":999999,"title":"Example Movie","year":"2026"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", "create-999999")
 	router.ServeHTTP(resp, req)
@@ -110,7 +110,7 @@ func TestMoviesHandlerDeleteMissingMapsNotFound(t *testing.T) {
 	router := testRouter(client)
 
 	resp := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodDelete, "/movies/99", nil)
+	req := httptest.NewRequest(http.MethodDelete, "/v1/movies/99", nil)
 	req.Header.Set("Idempotency-Key", "delete-99")
 	router.ServeHTTP(resp, req)
 	require.Equal(t, http.StatusNotFound, resp.Code)
@@ -123,10 +123,10 @@ func testRouter(client *fakeMoviesClient) *gin.Engine {
 	router := gin.New()
 	router.Use(middleware.RequestID())
 	handler := NewMoviesHandler(client, time.Second, time.Second, time.Second, "sync")
-	router.GET("/movies/", handler.ListMovies)
-	router.GET("/movies/:id", handler.GetMovie)
-	router.POST("/movies/", handler.CreateMovie)
-	router.DELETE("/movies/:id", handler.DeleteMovie)
+	router.GET("/v1/movies/", handler.ListMovies)
+	router.GET("/v1/movies/:id", handler.GetMovie)
+	router.POST("/v1/movies/", handler.CreateMovie)
+	router.DELETE("/v1/movies/:id", handler.DeleteMovie)
 	return router
 }
 
@@ -137,15 +137,15 @@ type fakeMoviesClient struct {
 	lastIdempotencyKey string
 }
 
-func (f *fakeMoviesClient) ListMovies(ctx context.Context, requestID string) ([]domain.Movie, error) {
+func (f *fakeMoviesClient) ListMovies(ctx context.Context, requestID string, cursor int64, limit int) ([]domain.Movie, int64, error) {
 	f.lastRequestID = requestID
 	if f.err != nil {
-		return nil, f.err
+		return nil, 0, f.err
 	}
 	if f.movies == nil {
 		f.movies = []domain.Movie{{ID: 8, Title: "Seeded", Year: "1894"}}
 	}
-	return f.movies, nil
+	return f.movies, 0, nil
 }
 
 func (f *fakeMoviesClient) GetMovie(ctx context.Context, id int64, requestID string) (domain.Movie, error) {

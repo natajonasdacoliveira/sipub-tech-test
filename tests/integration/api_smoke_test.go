@@ -34,12 +34,12 @@ func TestAPIComposeSmoke(t *testing.T) {
 	requireStatus(t, client, http.MethodGet, baseURL+"/health", nil, nil, http.StatusOK)
 	waitReady(t, client, baseURL)
 
-	body := requireStatus(t, client, http.MethodGet, baseURL+"/movies/", nil, nil, http.StatusOK)
+	body := requireStatus(t, client, http.MethodGet, baseURL+"/v1/movies/", nil, nil, http.StatusOK)
 	if !bytes.Contains(body, []byte(`"id":8`)) {
-		t.Fatalf("expected seeded movie id 8 in /movies/ response, got %s", string(body))
+		t.Fatalf("expected seeded movie id 8 in /v1/movies/ response, got %s", string(body))
 	}
 
-	requireStatus(t, client, http.MethodGet, fmt.Sprintf("%s/movies/8", baseURL), nil, nil, http.StatusOK)
+	requireStatus(t, client, http.MethodGet, fmt.Sprintf("%s/v1/movies/8", baseURL), nil, nil, http.StatusOK)
 
 	movie := movieResponse{ID: movieID, Title: "Integration Smoke Movie", Year: "2026"}
 	createBody := mustJSON(t, movie)
@@ -47,7 +47,7 @@ func TestAPIComposeSmoke(t *testing.T) {
 		"Content-Type":    "application/json",
 		"Idempotency-Key": fmt.Sprintf("integration-create-%d", movieID),
 	}
-	status, body := doRequest(t, client, http.MethodPost, baseURL+"/movies/", createHeaders, createBody)
+	status, body := doRequest(t, client, http.MethodPost, baseURL+"/v1/movies/", createHeaders, createBody)
 	switch status {
 	case http.StatusCreated:
 	case http.StatusAccepted:
@@ -56,12 +56,12 @@ func TestAPIComposeSmoke(t *testing.T) {
 		t.Fatalf("create movie: expected 201 or 202, got %d body=%s", status, string(body))
 	}
 
-	status, body = doRequest(t, client, http.MethodPost, baseURL+"/movies/", createHeaders, createBody)
+	status, body = doRequest(t, client, http.MethodPost, baseURL+"/v1/movies/", createHeaders, createBody)
 	if status != http.StatusCreated && status != http.StatusAccepted {
 		t.Fatalf("repeated create: expected 201 or 202, got %d body=%s", status, string(body))
 	}
 
-	body = requireStatus(t, client, http.MethodGet, fmt.Sprintf("%s/movies/%d", baseURL, movieID), nil, nil, http.StatusOK)
+	body = requireStatus(t, client, http.MethodGet, fmt.Sprintf("%s/v1/movies/%d", baseURL, movieID), nil, nil, http.StatusOK)
 	var created movieResponse
 	if err := json.Unmarshal(body, &created); err != nil {
 		t.Fatalf("decode created movie: %v", err)
@@ -71,7 +71,7 @@ func TestAPIComposeSmoke(t *testing.T) {
 	}
 
 	deleteHeaders := map[string]string{"Idempotency-Key": fmt.Sprintf("integration-delete-%d", movieID)}
-	status, body = doRequest(t, client, http.MethodDelete, fmt.Sprintf("%s/movies/%d", baseURL, movieID), deleteHeaders, nil)
+	status, body = doRequest(t, client, http.MethodDelete, fmt.Sprintf("%s/v1/movies/%d", baseURL, movieID), deleteHeaders, nil)
 	switch status {
 	case http.StatusNoContent:
 	case http.StatusAccepted:
@@ -80,12 +80,12 @@ func TestAPIComposeSmoke(t *testing.T) {
 		t.Fatalf("delete movie: expected 204 or 202, got %d body=%s", status, string(body))
 	}
 
-	status, body = doRequest(t, client, http.MethodDelete, fmt.Sprintf("%s/movies/%d", baseURL, movieID), deleteHeaders, nil)
+	status, body = doRequest(t, client, http.MethodDelete, fmt.Sprintf("%s/v1/movies/%d", baseURL, movieID), deleteHeaders, nil)
 	if status != http.StatusNoContent && status != http.StatusAccepted {
 		t.Fatalf("repeated delete: expected 204 or 202, got %d body=%s", status, string(body))
 	}
 
-	requireStatus(t, client, http.MethodGet, fmt.Sprintf("%s/movies/%d", baseURL, movieID), nil, nil, http.StatusNotFound)
+	requireStatus(t, client, http.MethodGet, fmt.Sprintf("%s/v1/movies/%d", baseURL, movieID), nil, nil, http.StatusNotFound)
 }
 
 func waitReady(t *testing.T, client *http.Client, baseURL string) {
@@ -103,7 +103,7 @@ func waitReady(t *testing.T, client *http.Client, baseURL string) {
 func waitJobCompleted(t *testing.T, client *http.Client, baseURL string, jobID string) {
 	t.Helper()
 	for i := 0; i < 30; i++ {
-		body := requireStatus(t, client, http.MethodGet, fmt.Sprintf("%s/jobs/%s", baseURL, jobID), nil, nil, http.StatusOK)
+		body := requireStatus(t, client, http.MethodGet, fmt.Sprintf("%s/v1/jobs/%s", baseURL, jobID), nil, nil, http.StatusOK)
 		var job jobResponse
 		if err := json.Unmarshal(body, &job); err != nil {
 			t.Fatalf("decode job response: %v", err)

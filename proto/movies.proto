@@ -28,10 +28,13 @@ message Movie {
 
 message ListMoviesRequest {
   RequestContext context = 1;
+  int32 limit = 2;
+  int64 cursor = 3;
 }
 
 message ListMoviesResponse {
   repeated Movie movies = 1;
+  int64 next_cursor = 2;
 }
 
 message GetMovieRequest {

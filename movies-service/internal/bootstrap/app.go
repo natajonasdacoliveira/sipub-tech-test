@@ -25,7 +25,7 @@ import (
 )
 
 func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
-	setupCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	setupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
 	repos, cleanup, err := buildRepositories(setupCtx, cfg, logger)
@@ -34,11 +34,13 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	defer cleanup()
 
-	service := application.NewService(repos.movies, repos.jobs, repos.idempotency).WithOutbox(repos.outbox)
+	service := application.NewService(repos.movies, repos.jobs, repos.idempotency).
+		WithOutbox(repos.outbox).
+		WithTransactor(repos.transactor)
 	workerCtx, stopWorker := context.WithCancel(context.Background())
 	var jobWorker *worker.MovieJobWorker
 	if cfg.JobWorkerEnabled {
-		jobWorker = worker.NewMovieJobWorker(repos.jobs, service, cfg.JobWorkerPollEvery, logger)
+		jobWorker = worker.NewMovieJobWorker(repos.jobs, service, cfg.JobWorkerPollEvery, cfg.JobWorkerConcurrency, logger)
 		jobWorker.Start(workerCtx)
 	}
 
@@ -125,6 +127,7 @@ type repositorySet struct {
 	jobs        ports.JobRepository
 	idempotency ports.IdempotencyRepository
 	outbox      ports.OutboxRepository
+	transactor  ports.Transactor
 }
 
 func buildRepositories(ctx context.Context, cfg config.Config, logger *slog.Logger) (repositorySet, func(), error) {
@@ -173,6 +176,7 @@ func buildRepositories(ctx context.Context, cfg config.Config, logger *slog.Logg
 			jobs:        mongodb.NewJobRepository(db),
 			idempotency: mongodb.NewIdempotencyRepository(db),
 			outbox:      mongodb.NewOutboxRepository(db),
+			transactor:  mongodb.NewTransactor(client),
 		}, cleanup, nil
 	}
 }

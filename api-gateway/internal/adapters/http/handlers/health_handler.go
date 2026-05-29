@@ -23,7 +23,7 @@ func (h *HealthHandler) Index(c *gin.Context) {
 		"service": "sipub-tech-movies-api",
 		"status":  "ok",
 		"routes": gin.H{
-			"movies":  "/movies/",
+			"movies":  "/v1/movies/",
 			"health":  "/health",
 			"ready":   "/ready",
 			"swagger": "/swagger/index.html",

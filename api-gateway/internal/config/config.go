@@ -15,6 +15,9 @@ type Config struct {
 	WriteTimeout      time.Duration
 	WriteMode         string
 	LogLevel          string
+	RateLimitEnabled  bool
+	RateLimitPerSec   int
+	RateLimitBurst    int
 }
 
 func Load() Config {
@@ -27,6 +30,9 @@ func Load() Config {
 		WriteTimeout:      time.Duration(envInt("GRPC_TIMEOUT_WRITE_MS", 3000)) * time.Millisecond,
 		WriteMode:         env("WRITE_MODE", "sync"),
 		LogLevel:          env("LOG_LEVEL", "info"),
+		RateLimitEnabled:  envBool("RATE_LIMIT_ENABLED", false),
+		RateLimitPerSec:   envInt("RATE_LIMIT_PER_SEC", 100),
+		RateLimitBurst:    envInt("RATE_LIMIT_BURST", 200),
 	}
 }
 
@@ -35,6 +41,18 @@ func env(key string, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func envBool(key string, fallback bool) bool {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
 }
 
 func envInt(key string, fallback int) int {

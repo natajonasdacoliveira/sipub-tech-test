@@ -20,6 +20,7 @@ type Config struct {
 	MoviesSeedPath      string
 	JobWorkerEnabled    bool
 	JobWorkerPollEvery  time.Duration
+	JobWorkerConcurrency int
 	RabbitMQURL         string
 	MovieCommandQueue   string
 	OutboxEnabled       bool
@@ -31,7 +32,7 @@ func Load() Config {
 	return Config{
 		AppEnv:              env("APP_ENV", "local"),
 		GRPCPort:            env("GRPC_PORT", "50051"),
-		MongoURI:            env("MONGO_URI", "mongodb://localhost:27017"),
+		MongoURI:            env("MONGO_URI", "mongodb://localhost:27017/?replicaSet=rs0"),
 		MongoDatabase:       env("MONGO_DATABASE", "sipub_movies"),
 		StorageProvider:     env("STORAGE_PROVIDER", "mongodb"),
 		AWSRegion:           env("AWS_REGION", "us-east-1"),
@@ -40,8 +41,9 @@ func Load() Config {
 		DynamoDBEndpoint:    env("DYNAMODB_ENDPOINT", ""),
 		DynamoDBTablePrefix: env("DYNAMODB_TABLE_PREFIX", ""),
 		MoviesSeedPath:      env("MOVIES_SEED_PATH", "movies.json"),
-		JobWorkerEnabled:    envBool("JOB_WORKER_ENABLED", true),
-		JobWorkerPollEvery:  time.Duration(envInt("JOB_WORKER_POLL_INTERVAL_MS", 500)) * time.Millisecond,
+		JobWorkerEnabled:     envBool("JOB_WORKER_ENABLED", true),
+		JobWorkerPollEvery:   time.Duration(envInt("JOB_WORKER_POLL_INTERVAL_MS", 500)) * time.Millisecond,
+		JobWorkerConcurrency: envInt("JOB_WORKER_CONCURRENCY", 3),
 		RabbitMQURL:         env("RABBITMQ_URL", ""),
 		MovieCommandQueue:   env("MOVIE_COMMAND_QUEUE", "movie.commands"),
 		OutboxEnabled:       envBool("OUTBOX_PUBLISHER_ENABLED", false),

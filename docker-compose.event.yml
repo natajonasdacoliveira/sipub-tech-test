@@ -13,7 +13,7 @@ services:
 
   movies-service:
     environment:
-      JOB_WORKER_ENABLED: "false"
+      JOB_WORKER_ENABLED: "true"
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
       OUTBOX_PUBLISHER_ENABLED: "true"
     depends_on:

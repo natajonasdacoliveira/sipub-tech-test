@@ -17,6 +17,7 @@ spec:
       containers:
         - name: mongodb
           image: mongo:7
+          command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
           ports:
             - containerPort: 27017
               name: mongo
@@ -25,16 +26,24 @@ spec:
               mountPath: /data/db
           readinessProbe:
             exec:
-              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+              command:
+                - sh
+                - -c
+                - >-
+                  mongosh --quiet --eval 'const cfg={_id:"rs0",members:[{_id:0,host:"mongodb:27017"}]}; let status; try { status=rs.status(); } catch(e) { rs.initiate(cfg); status=rs.status(); } if (status.myState !== 1) { quit(1); }'
             initialDelaySeconds: 5
             periodSeconds: 5
-            timeoutSeconds: 3
+            timeoutSeconds: 5
           livenessProbe:
             exec:
-              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+              command:
+                - sh
+                - -c
+                - >-
+                  mongosh --quiet --eval 'if (rs.status().myState !== 1) { quit(1); }'
             initialDelaySeconds: 20
             periodSeconds: 10
-            timeoutSeconds: 3
+            timeoutSeconds: 5
   volumeClaimTemplates:
     - metadata:
         name: mongodb-data
