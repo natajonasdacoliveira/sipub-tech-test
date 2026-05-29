@@ -126,20 +126,20 @@ O endpoint `GET /v1/movies/` suporta paginação baseada em cursor para navegaç
 
 ```json
 {
-  "data": [
-    {"id": 1, "title": "Filme A", "year": "2020"},
-    {"id": 2, "title": "Filme B", "year": "2021"}
+  "movies": [
+    {"id": 8, "title": "Edison Kinetoscopic Record of a Sneeze (1894)", "year": "1894"},
+    {"id": 10, "title": "La sortie des usines Lumière (1895)", "year": "1895"}
   ],
-  "next_cursor": 2,
-  "total": 50
+  "next_cursor": 10
 }
 ```
 
 | Campo         | Tipo   | Descrição                                      |
 |---------------|--------|------------------------------------------------|
-| `data`        | array  | Lista de filmes da página atual.               |
-| `next_cursor` | int    | ID do último filme retornado. Use como `cursor` na próxima requisição. Se `null`, não há mais páginas. |
-| `total`       | int    | Número total de filmes (estimativa ou contagem exata). |
+| `movies`      | array  | Lista de filmes da página atual.               |
+| `next_cursor` | int    | ID do último filme retornado. Use como `cursor` na próxima requisição. `0` indica última página. |
+
+> Nota: não há campo `total` por design — em coleções grandes, contar é caro e desnecessário para navegação cursor-based.
 
 ### Exemplos
 
@@ -153,6 +153,21 @@ Próxima página:
 
 ```bash
 curl -X GET 'http://localhost:8080/v1/movies/?cursor=10&limit=10'
+```
+
+### Testando a Paginação
+
+Com 28.451 filmes e `limit=100`, são **285 páginas**:
+
+```bash
+# Primeira página
+curl -s 'http://localhost:8080/v1/movies/?limit=5' | jq .
+
+# Segunda página (usar o next_cursor da resposta anterior)
+curl -s 'http://localhost:8080/v1/movies/?cursor=15175&limit=5' | jq .
+
+# Última página (next_cursor=0 indica fim)
+curl -s 'http://localhost:8080/v1/movies/?cursor=6510954&limit=100' | jq .
 ```
 
 ### Fluxo Interno
@@ -170,11 +185,42 @@ DynamoDB: Scan com ExclusiveStartKey e Limit
 
 ### Notas de Implementação
 
-- O cursor é o campo `id` (numérico e indexado), garantindo ordenação consistente
-- A ordenação é ascendente por `id` (já implementada no adapter MongoDB)
-- No DynamoDB, o cursor é mapeado para `ExclusiveStartKey` com o sort key `id`
-- O campo `total` usa o método `Count()` já existente em `MovieRepository`
-- A paginação é *keyset-based* (cursor): mais eficiente que `OFFSET` tradicional, pois não requer a contagem de registros anteriores
+- O cursor é o campo `id` (int64, indexado), garantindo ordenação consistente
+- A ordenação é ascendente por `id`
+- No MongoDB, a query usa `{ id: { $gt: cursor } }` com `.sort({ id: 1 }).limit(limit + 1)` — o registro extra detecta se há próxima página, e é descartado na resposta
+- No DynamoDB, o cursor é mapeado para `ExclusiveStartKey` com ordenação em memória (DynamoDB Scan não garante ordem por padrão)
+- `next_cursor = 0` indica última página (sem mais registros)
+- Não há endpoint de contagem total — paginação cursor-based não precisa de `total` para funcionar
+
+## Endpoints da API
+
+### REST (API Gateway — `:8080`)
+
+| Método   | Rota             | Descrição                          | Códigos de resposta            |
+|----------|------------------|------------------------------------|--------------------------------|
+| `GET`    | `/health`        | Health check do processo           | `200`                          |
+| `GET`    | `/ready`         | Readiness (conectividade gRPC)     | `200` / `503`                  |
+| `GET`    | `/v1/movies/`    | Listar filmes (paginado)           | `200`                          |
+| `GET`    | `/v1/movies/:id` | Obter filme por ID                 | `200` / `404` / `400`          |
+| `POST`   | `/v1/movies/`    | Criar filme (sync ou async)        | `201` / `202` / `400` / `409`  |
+| `DELETE` | `/v1/movies/:id` | Remover filme (sync ou async)      | `204` / `202` / `404`          |
+| `GET`    | `/v1/jobs/:id`   | Consultar status de job async      | `200` / `404`                  |
+| `GET`    | `/swagger/*any`  | Swagger UI                         | `200`                          |
+
+### gRPC (Movies Service — `:50051`)
+
+```protobuf
+service MoviesService {
+  rpc ListMovies(ListMoviesRequest) returns (ListMoviesResponse);
+  rpc GetMovie(GetMovieRequest) returns (MovieResponse);
+  rpc CreateMovie(CreateMovieRequest) returns (MovieResponse);
+  rpc DeleteMovie(DeleteMovieRequest) returns (DeleteMovieResponse);
+  rpc SubmitCreateMovie(CreateMovieRequest) returns (JobResponse);
+  rpc SubmitDeleteMovie(DeleteMovieRequest) returns (JobResponse);
+  rpc GetJob(GetJobRequest) returns (JobResponse);
+  rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
+}
+```
 
 ## Contrato gRPC
 
@@ -202,15 +248,20 @@ service MoviesService {
 
 ## Seeding do Banco
 
+O dataset [`movies.json`](movies.json) contém **28.451 filmes** reais (1894–2024) com IDs numéricos, títulos e anos.
+
 Na inicialização do Movies Service:
 
 1. Conecta ao MongoDB.
 2. Garante índices (índice único em `movies.id`).
 3. Verifica se a coleção `movies` já possui documentos.
-4. Se vazia, carrega [`movies.json`](movies.json).
+4. Se vazia, carrega [`movies.json`](movies.json) (~2,8 MB, 28.451 registros).
 5. Valida registros (positivo, não vazio, 4 dígitos).
-6. Insere com índice único em `movies.id`.
-7. Usa `seed_locks` para evitar seeding duplicado em escala.
+6. Insere em lote com `InsertMany` e `SetOrdered(false)` — duplicatas são ignoradas.
+7. Usa `seed_locks` (coleção `seed_locks` com `FindOneAndUpdate` atômico) para evitar seeding duplicado em cenários de escala horizontal.
+8. Timeout de bootstrap: **5 minutos** para comportar o volume grande de dados.
+
+> Os IDs não são sequenciais — há gaps naturais entre os filmes. A paginação por cursor lida corretamente com isso.
 
 ## Confiabilidade e Tratamento de Falhas
 
@@ -331,6 +382,25 @@ scripts/
 tests/integration/
 ```
 
+## Configuração por Ambiente
+
+Todas as configurações expostas via variáveis de ambiente, com defaults sensíveis:
+
+| Variável            | Default          | Descrição                                |
+|---------------------|------------------|------------------------------------------|
+| `HTTP_PORT`         | `8080`           | Porta do API Gateway                     |
+| `GRPC_PORT`         | `50051`          | Porta gRPC do Movies Service             |
+| `STORAGE_PROVIDER`  | `mongodb`        | `mongodb` ou `dynamodb`                  |
+| `WRITE_MODE`        | `sync`           | `sync` ou `async` (via RabbitMQ)         |
+| `LOG_LEVEL`         | `info`           | Nível de log                             |
+
+Crie um arquivo `.env` para sobrescrever:
+
+```bash
+echo "HTTP_PORT=9090" >> .env
+docker compose up --build  # agora roda na :9090
+```
+
 ## Observações e Trade-offs
 
 - **API Gateway não acessa MongoDB diretamente.** Todo dado passa pelo contrato gRPC.
@@ -340,5 +410,8 @@ tests/integration/
 - **Modo DynamoDB opcional** mantém as mesmas portas de repositório e troca apenas o adaptador.
 - **MongoDB como replica set single-node** para habilitar transações multi-documento.
 - **Manifests Kubernetes** inclusos como exemplo opcional de deploy.
+- **Dataset de 28.451 filmes** permite demonstrar paginação real com múltiplas páginas (285 páginas com limit=100).
+- **Cursor = Movie ID (int64)** em vez de token opaco — mais simples, funciona com índices nativos do MongoDB (`$gt`) e DynamoDB (`ExclusiveStartKey`).
+- **Sem total count** na resposta de listagem — contar 28K documentos a cada requisição seria caro; paginação cursor-based não precisa de total.
 
 
